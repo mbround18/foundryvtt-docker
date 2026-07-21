@@ -8,6 +8,7 @@ mod launch;
 mod server;
 mod utils;
 mod metrics;
+mod openapi;
 
 use crate::utils::paths;
 use tokio::sync::oneshot;
@@ -80,7 +81,16 @@ async fn main() -> std::io::Result<()> {
         let (event_tx, _event_rx) = tokio::sync::broadcast::channel::<crate::events::ProgressEvent>(10);
         match crate::extractor::ExtractorService::extract_zip(last_zip.clone(), target, event_tx).await {
             Ok(_) => info!("Reinstalled from cached archive: {}", last_zip),
-            Err(e) => error!("Failed to reinstall from cached archive {}: {}", last_zip, e),
+            Err(e) => {
+                error!("Failed to reinstall from cached archive {}: {}", last_zip, e);
+                // Avoid retry loops on a bad cached ZIP: rename the file so it's not retried automatically
+                let failed_name = format!("{}/last_installed.zip.failed-{}", &*paths::DATA_DIR, chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+                if let Err(rename_err) = std::fs::rename(&last_zip, &failed_name) {
+                    error!("Failed to rename bad cached archive {} -> {}: {}", last_zip, failed_name, rename_err);
+                } else {
+                    info!("Renamed bad cached archive to {} to avoid repeated failed reinstalls", failed_name);
+                }
+            }
         }
     }
 
@@ -97,6 +107,28 @@ async fn main() -> std::io::Result<()> {
 
     // Create a channel for shutting down Foundry when needed
     let (_foundry_tx, foundry_rx) = oneshot::channel::<()>();
+
+    // Pre-flight port availability check to provide clearer error messages when ports are already in use
+    let addr = format!("{}:{}", app_config.server_host, app_config.server_port);
+    match std::net::TcpListener::bind(&addr) {
+        Ok(l) => {
+            // Successfully bound — drop the listener immediately to free the port for Actix
+            drop(l);
+        }
+        Err(e) => {
+            error!("Port {} is unavailable: {}. Is another instance running?", addr, e);
+            return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, format!("Port {} is unavailable: {}", addr, e)));
+        }
+    }
+    // Also check mgmt port (server_port + 1)
+    let mgmt_addr = format!("{}:{}", app_config.server_host, app_config.server_port + 1);
+    match std::net::TcpListener::bind(&mgmt_addr) {
+        Ok(l) => drop(l),
+        Err(e) => {
+            error!("Management port {} is unavailable: {}. Is another instance running?", mgmt_addr, e);
+            return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, format!("Management port {} is unavailable: {}", mgmt_addr, e)));
+        }
+    }
 
     // Start the HTTP server
     let server_handle = server::start_server(&app_config).await?;
