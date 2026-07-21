@@ -51,9 +51,8 @@ fn print_banner() -> Result<()> {
 }
 
 fn print_system_info() -> Result<()> {
-    // Collect system information in a more compact format
+    // Collect basic system information for logs. Keep verbose details at debug level only.
     let hostname = run_command("hostname", &[])?.trim().to_string();
-    let kernel = run_command("uname", &["-r"])?.trim().to_string();
     let os = run_command(
         "sh",
         &[
@@ -63,44 +62,30 @@ fn print_system_info() -> Result<()> {
     )?
     .trim()
     .to_string();
-    let cpu = run_command(
+
+    // Log brief info for users; leave detailed diagnostics for debug-only logs
+    info!("System: host='{}' os='{}'", hostname, os);
+
+    // Detailed diagnostics are logged at debug level
+    debug!("Collecting detailed system diagnostics (debug level)");
+    if let Ok(kernel) = run_command("uname", &["-r"]) {
+        debug!("Kernel: {}", kernel.trim());
+    }
+    if let Ok(cpu) = run_command(
         "sh",
         &[
             "-c",
-            "lscpu | grep 'Model name' | cut -d: -f2 | sed 's/^ *//'",
+            "lscpu | grep 'Model name' | cut -d: -f2 | sed 's/^ */'",
         ],
-    )?
-    .trim()
-    .to_string();
-    let memory = run_command("sh", &["-c", "free -h | awk '/^Mem:/ {print $2}'"])?
-        .trim()
-        .to_string();
-    let disk = run_command("sh", &["-c", "df -h / | awk 'NR==2 {print $4}'"])?
-        .trim()
-        .to_string();
-    let node_version = run_command("node", &["--version"])?.trim().to_string();
-    let npm_version = run_command("npm", &["--version"])?.trim().to_string();
-
-    info!("System Information:");
-    info!("  - Hostname: {}", hostname);
-    info!("  - OS: {} (Kernel: {})", os, kernel);
-    info!(
-        "  - Resources: CPU: {}, Memory: {}, Free Disk: {}",
-        if cpu.is_empty() { "Unknown" } else { &cpu },
-        memory,
-        disk
-    );
-    info!("  - Node: v{}, NPM: v{}", node_version, npm_version);
-
-    debug!("Detailed System Information:");
-    debug!("  - Hostname: {}", hostname);
-    debug!("  - Kernel: {}", kernel);
-    debug!("  - OS: {}", os);
-    debug!("  - CPU: {}", if cpu.is_empty() { "Unknown" } else { &cpu });
-    debug!("  - Memory: {}", memory);
-    debug!("  - Disk Space: {}", disk);
-    debug!("  - Node Version: {}", node_version);
-    debug!("  - NPM Version: {}", npm_version);
+    ) {
+        debug!("CPU: {}", cpu.trim());
+    }
+    if let Ok(node_version) = run_command("node", &["--version"]) {
+        debug!("Node Version: {}", node_version.trim());
+    }
+    if let Ok(npm_version) = run_command("npm", &["--version"]) {
+        debug!("NPM Version: {}", npm_version.trim());
+    }
 
     Ok(())
 }
