@@ -143,3 +143,6 @@ npm-debug.log
 target
 
 # End of https://www.toptal.com/developers/gitignore/api/nuxt,nuxtjs,visualstudiocode,intellij+all
+
+# Graphify outputs
+graphify-out/
