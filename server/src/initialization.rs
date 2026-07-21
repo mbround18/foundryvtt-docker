@@ -213,20 +213,23 @@ fn ensure_directories() -> Result<()> {
     let user_info = run_command("id", &["-u"])?.trim().to_string();
     info!("Running as UID: {}", user_info);
 
-    // Network configuration at debug level
-    debug!("Network configuration:");
-    if Command::new("ip").arg("addr").arg("show").status().is_ok() {
-        let network_info = run_command("ip", &["addr", "show"])?;
-        // Just log that we have this info, full details in debug
-        debug!("{}", network_info);
-    }
+    // Network configuration: collect only when explicitly enabled to avoid noisy startup logs.
+    // Enable by setting VERBOSE_DIAGNOSTICS=1 in the environment.
+    let verbose_diags = std::env::var("VERBOSE_DIAGNOSTICS").unwrap_or_else(|_| "0".to_string()) == "1";
+    if verbose_diags {
+        debug!("Network configuration (verbose):");
+        if Command::new("ip").arg("addr").arg("show").status().is_ok() {
+            let network_info = run_command("ip", &["addr", "show"])?;
+            debug!("{}", network_info);
+        }
 
-    if Command::new("netstat").arg("-tulpn").status().is_ok() {
-        let ports_info = run_command("netstat", &["-tulpn"])?;
-        debug!("{}", ports_info);
-    } else if Command::new("ss").arg("-tulpn").status().is_ok() {
-        let ports_info = run_command("ss", &["-tulpn"])?;
-        debug!("{}", ports_info);
+        if Command::new("netstat").arg("-tulpn").status().is_ok() {
+            let ports_info = run_command("netstat", &["-tulpn"])?;
+            debug!("{}", ports_info);
+        } else if Command::new("ss").arg("-tulpn").status().is_ok() {
+            let ports_info = run_command("ss", &["-tulpn"])?;
+            debug!("{}", ports_info);
+        }
     }
 
     Ok(())
