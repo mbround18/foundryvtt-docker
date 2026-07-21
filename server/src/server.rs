@@ -105,6 +105,12 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
             }))
             // Ingest endpoint for Foundry shim to POST fine-grained metrics/events
             .route("/api/v1/manage/ingest", web::post().to(handlers::ingest_metric))
+            // Kubernetes lifecycle and status
+            .route("/api/v1/k8s/deploy", web::post().to(handlers::k8s_deploy))
+            .route("/api/v1/k8s/scale", web::post().to(handlers::k8s_scale))
+            .route("/api/v1/k8s/delete", web::post().to(handlers::k8s_delete))
+            .route("/api/v1/k8s/{name}/status", web::get().to(handlers::k8s_status))
+            .route("/api/v1/status", web::get().to(handlers::status))
             // API docs and OpenAPI
             .route("/api/v1/openapi.json", web::get().to(|| async {
                 match tokio::fs::read_to_string("server/static/openapi.json").await {

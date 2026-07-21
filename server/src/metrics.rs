@@ -69,3 +69,8 @@ pub fn render_text_metrics() -> String {
     encoder.encode(&metric_families, &mut buffer).unwrap_or_default();
     String::from_utf8(buffer).unwrap_or_default()
 }
+
+/// Return the current integer value of the foundry_process_up gauge (0 or 1)
+pub fn get_foundry_up() -> i64 {
+    FOUNDRY_PROCESS_UP.get() as i64
+}

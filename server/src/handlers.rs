@@ -231,6 +231,71 @@ async fn complete_installation(
         );
     }
 
+    // --- Kubernetes lifecycle placeholders and status endpoint ---
+    #[derive(Deserialize, ToSchema)]
+    pub struct K8sAction {
+        pub name: Option<String>,
+        pub image: Option<String>,
+        pub replicas: Option<u32>,
+        pub manifest: Option<Value>,
+    }
+
+    #[utoipa::path(
+        post,
+        path = "/api/v1/k8s/deploy",
+        request_body = K8sAction,
+        responses((status = 200, description = "Deployment started", body = SuccessResponse))
+    )]
+    pub async fn k8s_deploy(body: web::Json<K8sAction>) -> impl Responder {
+        let id = format!("deploy-{}", chrono::Utc::now().timestamp());
+        info!("K8s deploy requested: {:?}, job_id={}", body.0, id);
+        HttpResponse::Ok().json(serde_json::json!({"job_id": id, "status": "started"}))
+    }
+
+    #[utoipa::path(
+        post,
+        path = "/api/v1/k8s/scale",
+        request_body = K8sAction,
+        responses((status = 200, description = "Scale request acknowledged", body = SuccessResponse))
+    )]
+    pub async fn k8s_scale(body: web::Json<K8sAction>) -> impl Responder {
+        info!("K8s scale requested: {:?}", body.0);
+        HttpResponse::Ok().json(serde_json::json!({"status": "scaling", "requested": body.0.replicas}))
+    }
+
+    #[utoipa::path(
+        post,
+        path = "/api/v1/k8s/delete",
+        request_body = K8sAction,
+        responses((status = 200, description = "Delete request acknowledged", body = SuccessResponse))
+    )]
+    pub async fn k8s_delete(body: web::Json<K8sAction>) -> impl Responder {
+        info!("K8s delete requested: {:?}", body.0);
+        HttpResponse::Ok().json(serde_json::json!({"status": "deleted", "name": body.0.name}))
+    }
+
+    #[utoipa::path(
+        get,
+        path = "/api/v1/k8s/{name}/status",
+        responses((status = 200, description = "Resource status", body = SuccessResponse))
+    )]
+    pub async fn k8s_status(path: web::Path<(String,)>) -> impl Responder {
+        let name = &path.0;
+        info!("K8s status requested for: {}", name);
+        // Placeholder status
+        HttpResponse::Ok().json(serde_json::json!({"name": name, "status": "Running", "replicas": 1}))
+    }
+
+    #[utoipa::path(
+        get,
+        path = "/api/v1/status",
+        responses((status = 200, description = "Server status", body = SuccessResponse))
+    )]
+    pub async fn status() -> impl Responder {
+        // Build a simple status including foundry_process_up gauge if available
+        let foundry_up = crate::metrics::get_foundry_up();
+        HttpResponse::Ok().json(serde_json::json!({"status": "ok", "foundry_process_up": foundry_up}))
+    }
     // Do NOT shut down the server automatically so the web interface remains available.
     // Instead, emit a transition event so clients can redirect to the running Foundry instance.
     let _ = event_tx.send(ProgressEvent::new(
