@@ -13,14 +13,48 @@ use crate::utils::paths;
 use tokio::sync::oneshot;
 use tracing::{Level, error, info};
 
+use tracing_opentelemetry::OpenTelemetryLayer;
+use tracing_subscriber::{layer::SubscriberExt, Registry};
+use opentelemetry_otlp::WithExportConfig;
+
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    // Initialize tracing with a more verbose default level
-    tracing_subscriber::fmt()
-        .with_max_level(Level::DEBUG)
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_writer(std::io::stdout)
-        .init();
+    // Initialize Prometheus metrics registry
+    crate::metrics::init();
+
+    // Initialize tracing with OTEL if configured
+    let otel_endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok().or_else(|| std::env::var("OTEL_ENDPOINT").ok());
+    if let Some(endpoint) = otel_endpoint {
+        // Configure OTLP exporter over tonic gRPC
+        let exporter = opentelemetry_otlp::new_exporter()
+            .tonic()
+            .with_endpoint(endpoint.clone());
+
+        match opentelemetry_otlp::new_pipeline().tracing().with_exporter(exporter).install_simple() {
+            Ok(tracer) => {
+                let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+                let fmt_layer = tracing_subscriber::fmt::layer();
+                let subscriber = Registry::default().with(fmt_layer).with(otel_layer);
+                tracing::subscriber::set_global_default(subscriber).expect("Failed to set global subscriber");
+                info!("OTEL configured to {}", endpoint);
+            }
+            Err(e) => {
+                tracing_subscriber::fmt()
+                    .with_max_level(Level::DEBUG)
+                    .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+                    .with_writer(std::io::stdout)
+                    .init();
+                error!("Failed to initialize OTLP exporter: {}", e);
+            }
+        }
+    } else {
+        // No OTEL configured — regular tracing
+        tracing_subscriber::fmt()
+            .with_max_level(Level::DEBUG)
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_writer(std::io::stdout)
+            .init();
+    }
 
     info!("Logging initialized at DEBUG level");
 
