@@ -101,30 +101,110 @@ impl ExtractorService {
                 }
             };
 
-            // Extract with detailed error information
-            match archive.extract(&target_directory) {
-                Ok(()) => {
-                    debug!("ZIP extraction completed successfully");
-                    let _ = event_tx_for_task.send(ProgressEvent::new(
-                        "extracted",
-                        "ZIP extraction completed successfully",
-                        Some(85.0),
-                    ));
-                    Ok(())
+            // Custom extraction to handle symlinks and provide robust fallback
+            // Iterate entries and extract manually, skipping symlinks if they can't be created
+            use std::io::Read;
+            let mut extract_err: Option<std::io::Error> = None;
+            for i in 0..archive.len() {
+                match archive.by_index(i) {
+                    Ok(mut entry) => {
+                        let outpath = match entry.enclosed_name() {
+                            Some(p) => target_dir_obj.join(p),
+                            None => {
+                                // Unsafe path in ZIP; skip it
+                                warn!("Skipping unsafe path in ZIP entry: {}", entry.name());
+                                let _ = event_tx_for_task.send(ProgressEvent::new(
+                                    "warning",
+                                    &format!("Skipping unsafe path in ZIP entry: {}", entry.name()),
+                                    None,
+                                ));
+                                continue;
+                            }
+                        };
+
+                        if entry.name().ends_with('/') {
+                            if let Err(e) = std::fs::create_dir_all(&outpath) {
+                                error!("Failed to create directory {}: {}", outpath.display(), e);
+                                extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to create directory: {}", e)));
+                                break;
+                            }
+                            continue;
+                        }
+
+                        // Detect symlink by unix_mode if available
+                        let is_symlink = entry.unix_mode().map(|m| (m & 0o170000) == 0o120000).unwrap_or(false);
+                        if is_symlink {
+                            // Try to read symlink target from the entry contents
+                            let mut target_text = String::new();
+                            if let Err(e) = entry.read_to_string(&mut target_text) {
+                                warn!("Failed to read symlink target for {}: {}", outpath.display(), e);
+                            }
+                            warn!("Skipping symlink {} -> {}", outpath.display(), target_text.trim());
+                            let _ = event_tx_for_task.send(ProgressEvent::new(
+                                "warning",
+                                &format!("Skipping symlink {} -> {}", outpath.display(), target_text.trim()),
+                                None,
+                            ));
+                            // Do not attempt to create symlink in environments where targets may be invalid
+                            continue;
+                        }
+
+                        if let Some(parent) = outpath.parent() {
+                            if let Err(e) = std::fs::create_dir_all(parent) {
+                                error!("Failed to create parent directory {}: {}", parent.display(), e);
+                                extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to create parent dir: {}", e)));
+                                break;
+                            }
+                        }
+
+                        // Write file contents
+                        match std::fs::File::create(&outpath) {
+                            Ok(mut outfile) => {
+                                if let Err(e) = std::io::copy(&mut entry, &mut outfile) {
+                                    error!("Failed to write file {}: {}", outpath.display(), e);
+                                    extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to write file: {}", e)));
+                                    break;
+                                }
+                                }
+                            Err(e) => {
+                                error!("Failed to create file {}: {}", outpath.display(), e);
+                                extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to create file: {}", e)));
+                                break;
+                            }
+                        }
+
+                        // Restore permissions if present
+                        if let Some(mode) = entry.unix_mode() {
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                let _ = std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        error!("Failed to read ZIP entry at index {}: {}", i, e);
+                        extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to read zip entry: {}", e)));
+                        break;
+                    }
                 }
-                Err(e) => {
-                    error!("Failed to extract archive: {}", e);
-                    let _ = event_tx_for_task.send(ProgressEvent::new(
-                        "error",
-                        &format!("Extraction failed: {}", e),
-                        None,
-                    ));
-                    // Convert ZipError to std::io::Error
-                    Err(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("Extraction failed: {}", e),
-                    ))
-                }
+            }
+
+            if let Some(e) = extract_err {
+                let _ = event_tx_for_task.send(ProgressEvent::new(
+                    "error",
+                    &format!("Extraction failed: {}", e),
+                    None,
+                ));
+                Err(e)
+            } else {
+                debug!("ZIP extraction completed successfully (manual extraction)");
+                let _ = event_tx_for_task.send(ProgressEvent::new(
+                    "extracted",
+                    "ZIP extraction completed successfully",
+                    Some(85.0),
+                ));
+                Ok(())
             }
         })
         .await
