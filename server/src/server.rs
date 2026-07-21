@@ -85,6 +85,8 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
                     .insert_header((actix_web::http::header::CONTENT_TYPE, "text/plain; version=0.0.4"))
                     .body(body)
             }))
+            // Ingest endpoint for Foundry shim to POST fine-grained metrics/events
+            .route("/api/v1/manage/ingest", web::post().to(handlers::ingest_metric))
     })
     .bind((mgmt_server_host, mgmt_port))?
     .run();

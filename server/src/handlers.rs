@@ -11,6 +11,7 @@ use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 use tracing::{debug, error, info, warn};
+use serde_json::Value;
 
 #[derive(Deserialize)]
 pub struct UrlPayload {
@@ -110,6 +111,34 @@ async fn extract_and_cleanup(
             Ok(_) => info!("Cached last installed archive to {}", dest),
             Err(e) => warn!("Failed to cache last installed archive to {}: {}", dest, e),
         }
+
+        // Try to inject the instrumentation shim into the extracted Foundry app
+        let foundry_script = crate::utils::paths::FOUNDRY_SCRIPT_PATH.clone();
+        if foundry_script.exists() {
+            if let Some(dir) = foundry_script.parent() {
+                let shim_src = concat!(env!("CARGO_MANIFEST_DIR"), "/server/resources/foundry_instrument.js");
+                let shim_dest = dir.join("foundry_instrument.js");
+                match fs::copy(shim_src, &shim_dest).await {
+                    Ok(_) => info!("Copied instrumentation shim to {}", shim_dest.display()),
+                    Err(e) => warn!("Failed to copy shim: {}", e),
+                }
+
+                // Patch main.js to require the shim at top if not already present
+                let main_path = dir.join("main.js");
+                if main_path.exists() {
+                    if let Ok(contents) = tokio::fs::read_to_string(&main_path).await {
+                        if !contents.contains("foundry_instrument.js") {
+                            let patched = format!("require(\"./foundry_instrument.js\");\n{}", contents);
+                            if let Err(e) = tokio::fs::write(&main_path, patched).await {
+                                warn!("Failed to patch main.js with shim: {}", e);
+                            } else {
+                                info!("Patched main.js to load instrumentation shim");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if let Err(e) = fs::remove_file(&archive_path).await {
@@ -120,6 +149,32 @@ async fn extract_and_cleanup(
     }
 
     Ok(())
+}
+
+pub async fn ingest_metric(body: web::Json<Value>) -> impl Responder {
+    // Accepts simple events from the Foundry shim, e.g. {"type":"http","method":"GET","path":"/","status":"200","duration_ms":12}
+    if let Some(t) = body.get("type").and_then(|v| v.as_str()) {
+        match t {
+            "http" => {
+                let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
+                let path = body.get("path").and_then(|v| v.as_str()).unwrap_or("/");
+                let status = body.get("status").and_then(|v| v.as_u64()).map(|s| s.to_string()).unwrap_or_else(|| "0".to_string());
+                let duration_ms = body.get("duration_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                crate::metrics::record_http(method, path, &status, duration_ms / 1000.0);
+            }
+            "socket" => {
+                if let Some(ev) = body.get("event").and_then(|v| v.as_str()) {
+                    match ev {
+                        "connect" => crate::metrics::socket_connected(),
+                        "disconnect" => crate::metrics::socket_disconnected(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    HttpResponse::Ok().json(SuccessResponse { message: "ingested".to_string() })
 }
 
 /// Completes the installation process by checking for Foundry and shutting down the installer
