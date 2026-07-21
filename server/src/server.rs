@@ -74,6 +74,8 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
     let mgmt_port = server_port + 1;
     let mgmt_server_host = server_host.clone();
     let mgmt_app_state = app_state.clone();
+    // Absolute docs URL on the primary server so the management redirect points to a served file
+    let docs_url = format!("http://{}:{}/docs.html", server_host, server_port);
     let mgmt = HttpServer::new(move || {
         actix_web::App::new()
             .wrap(TracingLogger::default())
@@ -97,9 +99,9 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
                     Err(_) => actix_web::HttpResponse::NotFound().finish(),
                 }
             }))
-            .route("/api/v1/docs", web::get().to(|| async {
-                // Redirect to the static docs page served at /docs.html
-                actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, "/docs.html")).finish()
+            .route("/api/v1/docs", web::get().to(move || {
+                let url = docs_url.clone();
+                async move { actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, url)).finish() }
             }))
             .route("/api/v1/dev-info", web::get().to(handlers::info))
     })
