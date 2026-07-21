@@ -6,6 +6,7 @@ use actix_multipart::Multipart;
 use actix_web::{HttpResponse, Responder, web};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use std::path::Path;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -13,21 +14,39 @@ use tokio::sync::broadcast;
 use tracing::{debug, error, info, warn};
 use serde_json::Value;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct UrlPayload {
-    url: String,
+    pub url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct SuccessResponse {
-    message: String,
+    pub message: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct ErrorResponse {
-    error: String,
+    pub error: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct IngestMetric {
+    #[schema(example = "http")]
+    pub r#type: Option<String>,
+    pub method: Option<String>,
+    pub path: Option<String>,
+    pub status: Option<u16>,
+    pub duration_ms: Option<f64>,
+    pub event: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/dev-info",
+    responses(
+        (status = 200, description = "Server info", body = SuccessResponse)
+    )
+)]
 pub async fn info() -> impl Responder {
     // This endpoint can be used to check the server status or provide information
     HttpResponse::Ok().json(SuccessResponse {
@@ -151,6 +170,14 @@ async fn extract_and_cleanup(
     Ok(())
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/v1/manage/ingest",
+    request_body = IngestMetric,
+    responses(
+        (status = 200, description = "Ingested", body = SuccessResponse)
+    )
+)]
 pub async fn ingest_metric(body: web::Json<Value>) -> impl Responder {
     // Accepts simple events from the Foundry shim, e.g. {"type":"http","method":"GET","path":"/","status":"200","duration_ms":12}
     if let Some(t) = body.get("type").and_then(|v| v.as_str()) {
@@ -217,6 +244,15 @@ async fn complete_installation(
     })
 }
 
+#[utoipa::path(
+    post,
+    path = "/download",
+    request_body = UrlPayload,
+    responses(
+        (status = 200, description = "Download started", body = SuccessResponse),
+        (status = 500, description = "Error", body = ErrorResponse)
+    )
+)]
 pub async fn download_and_extract(
     url_payload: web::Json<UrlPayload>,
     app_state: web::Data<AppState>,
@@ -323,6 +359,15 @@ pub async fn download_and_extract(
     .await
 }
 
+#[utoipa::path(
+    post,
+    path = "/upload",
+    responses(
+        (status = 200, description = "Upload accepted", body = SuccessResponse),
+        (status = 400, description = "Bad Request", body = ErrorResponse),
+        (status = 500, description = "Error", body = ErrorResponse),
+    )
+)]
 pub async fn upload_and_extract(
     mut payload: Multipart,
     app_state: web::Data<AppState>,

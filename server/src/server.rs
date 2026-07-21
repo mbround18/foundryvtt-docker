@@ -129,18 +129,27 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
     // Setup signal handlers for SIGTERM and SIGINT
     setup_signal_handlers();
 
-    // Friendly startup summary for users
+    // Generate OpenAPI JSON at startup and write to static/openapi.json for the docs UI
+    // Use the OpenApi trait provided by utoipa
+    use utoipa::OpenApi as _;
+    if let Ok(openapi_json) = serde_json::to_string_pretty(&crate::openapi::ApiDoc::openapi()) {
+        let _ = tokio::fs::write("server/static/openapi.json", openapi_json).await;
+    }
+
+    // Friendly startup summary for users (log before serve)
     let mgmt_port = server_port + 1;
     info!("──────────────────────────────────────────────────────────");
     info!("Foundry watcher running:");
     info!("  - App UI:        http://{}:{}/  (static files)", server_host, server_port);
     info!("  - Events (SSE):  http://{}:{}/events", server_host, server_port);
     info!("  - Uploader API:  http://{}:{}/upload", server_host, server_port);
+    info!("  - API docs:      http://{}:{}/api/v1/docs (OpenAPI at /api/v1/openapi.json)", server_host, server_port);
     info!("  - Management:    http://{}:{}/api/v1/manage/status", server_host, mgmt_port);
     info!("  - Metrics:       http://{}:{}/api/v1/manage/metrics", server_host, mgmt_port);
     info!("  - Ingest:        http://{}:{}/api/v1/manage/ingest  (shim posts here)", server_host, mgmt_port);
     info!("──────────────────────────────────────────────────────────");
 
+    // Start serving now
     Ok(tokio::spawn(server))
 }
 
