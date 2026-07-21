@@ -63,6 +63,14 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
             .route("/dev-info", web::get().to(|| async {
                 actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, "/api/v1/dev-info")).finish()
             }))
+            // Redirect primary /api/v1/docs to management server (+1 port)
+            .route("/api/v1/docs", web::get().to({
+                let mgmt_url = format!("http://{}:{}/api/v1/docs", server_host, server_port + 1);
+                move || {
+                    let url = mgmt_url.clone();
+                    async move { actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, url)).finish() }
+                }
+            }))
             .service(Files::new("/", &static_files_dir).index_file("index.html"))
     })
     .bind((server_host.clone(), server_port))?
