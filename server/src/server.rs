@@ -99,15 +99,10 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
                     Err(_) => actix_web::HttpResponse::NotFound().finish(),
                 }
             }))
-            .route("/api/v1/docs", web::get().to({
-                let value = docs_url.clone();
-                move || {
-                    let url = value.clone();
-                    async move {
-                        actix_web::HttpResponse::Found()
-                            .insert_header((actix_web::http::header::LOCATION, url))
-                            .finish()
-                    }
+            .route("/api/v1/docs", web::get().to(|| async {
+                match tokio::fs::read_to_string("server/static/docs.html").await {
+                    Ok(s) => actix_web::HttpResponse::Ok().insert_header((actix_web::http::header::CONTENT_TYPE, "text/html; charset=utf-8")).body(s),
+                    Err(_) => actix_web::HttpResponse::NotFound().finish(),
                 }
             }))
             .route("/api/v1/dev-info", web::get().to(handlers::info))
@@ -152,7 +147,7 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
     info!("  - App UI:        http://{}:{}/  (static files)", server_host, server_port);
     info!("  - Events (SSE):  http://{}:{}/events", server_host, server_port);
     info!("  - Uploader API:  http://{}:{}/upload", server_host, server_port);
-    info!("  - API docs:      http://{}:{}/api/v1/docs (OpenAPI at /api/v1/openapi.json)", server_host, server_port);
+    info!("  - API docs:      http://{}:{}/api/v1/docs (OpenAPI at http://{}:{}/api/v1/openapi.json)", server_host, mgmt_port, server_host, mgmt_port);
     info!("  - Management:    http://{}:{}/api/v1/manage/status", server_host, mgmt_port);
     info!("  - Metrics:       http://{}:{}/api/v1/manage/metrics", server_host, mgmt_port);
     info!("  - Ingest:        http://{}:{}/api/v1/manage/ingest  (shim posts here)", server_host, mgmt_port);
