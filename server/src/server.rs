@@ -99,9 +99,16 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
                     Err(_) => actix_web::HttpResponse::NotFound().finish(),
                 }
             }))
-            .route("/api/v1/docs", web::get().to(move || {
-                let url = docs_url.clone();
-                async move { actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, url)).finish() }
+            .route("/api/v1/docs", web::get().to({
+                let value = docs_url.clone();
+                move || {
+                    let url = value.clone();
+                    async move {
+                        actix_web::HttpResponse::Found()
+                            .insert_header((actix_web::http::header::LOCATION, url))
+                            .finish()
+                    }
+                }
             }))
             .route("/api/v1/dev-info", web::get().to(handlers::info))
     })
