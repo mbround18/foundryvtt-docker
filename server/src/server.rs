@@ -59,7 +59,10 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
             .route("/download", web::post().to(handlers::download_and_extract))
             .route("/upload", web::post().to(handlers::upload_and_extract))
             .route("/events", web::get().to(events::sse_events))
-            .route("/dev-info", web::get().to(handlers::info))
+            // Legacy dev-info redirects to API v1
+            .route("/dev-info", web::get().to(|| async {
+                actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, "/api/v1/dev-info")).finish()
+            }))
             .service(Files::new("/", &static_files_dir).index_file("index.html"))
     })
     .bind((server_host.clone(), server_port))?
@@ -87,6 +90,18 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
             }))
             // Ingest endpoint for Foundry shim to POST fine-grained metrics/events
             .route("/api/v1/manage/ingest", web::post().to(handlers::ingest_metric))
+            // API docs and OpenAPI
+            .route("/api/v1/openapi.json", web::get().to(|| async {
+                match tokio::fs::read_to_string("server/static/openapi.json").await {
+                    Ok(s) => actix_web::HttpResponse::Ok().insert_header((actix_web::http::header::CONTENT_TYPE, "application/json")).body(s),
+                    Err(_) => actix_web::HttpResponse::NotFound().finish(),
+                }
+            }))
+            .route("/api/v1/docs", web::get().to(|| async {
+                // Redirect to the static docs page served at /docs.html
+                actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, "/docs.html")).finish()
+            }))
+            .route("/api/v1/dev-info", web::get().to(handlers::info))
     })
     .bind((mgmt_server_host, mgmt_port))?
     .run();

@@ -1,0 +1,29 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Foundry Watcher API",
+    "version": "0.1.0",
+    "description": "API for uploader, management, and instrumentation"
+  },
+  "paths": {
+    "/upload": {
+      "post": {
+        "summary": "Upload a ZIP archive",
+        "requestBody": { "content": { "multipart/form-data": {} } },
+        "responses": { "200": { "description": "Upload accepted" }, "500": { "description": "Error" } }
+      }
+    },
+    "/download": {
+      "post": {
+        "summary": "Download a ZIP from URL and extract",
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] } } } },
+        "responses": { "200": { "description": "Download started" }, "500": { "description": "Error" } }
+      }
+    },
+    "/events": { "get": { "summary": "SSE progress events" } },
+    "/api/v1/manage/status": { "get": { "summary": "Management status" } },
+    "/api/v1/manage/metrics": { "get": { "summary": "Prometheus metrics" } },
+    "/api/v1/manage/ingest": { "post": { "summary": "Ingest metrics from Foundry shim" } },
+    "/api/v1/dev-info": { "get": { "summary": "Developer info" } }
+  }
+}
