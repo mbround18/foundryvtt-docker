@@ -101,6 +101,17 @@ async fn extract_and_cleanup(
         Some(90.0),
     ));
 
+    // Optionally cache the last installed zip into the DATA_DIR for reinstall-on-restart
+    let cache_enabled = std::env::var("CACHE_LAST_ZIP").unwrap_or_else(|_| "1".to_string());
+    if cache_enabled != "0" {
+        let data_dir = &*crate::utils::paths::DATA_DIR;
+        let dest = format!("{}/last_installed.zip", data_dir);
+        match fs::copy(&archive_path, &dest).await {
+            Ok(_) => info!("Cached last installed archive to {}", dest),
+            Err(e) => warn!("Failed to cache last installed archive to {}: {}", dest, e),
+        }
+    }
+
     if let Err(e) = fs::remove_file(&archive_path).await {
         error!("Failed to delete temporary zip file: {}", e);
         // Continue despite cleanup failure
@@ -138,18 +149,13 @@ async fn complete_installation(
         );
     }
 
-    // Signal the server to shut down
-    if let Some(tx) = app_state.shutdown_sender.lock().unwrap().take() {
-        let _ = tx.send(());
-        info!("Sent shutdown signal to Actix server");
-        let _ = event_tx.send(ProgressEvent::new(
-            "transition",
-            "Transitioning to Foundry VTT...",
-            Some(100.0),
-        ));
-    } else {
-        warn!("Shutdown channel was already used or unavailable");
-    }
+    // Do NOT shut down the server automatically so the web interface remains available.
+    // Instead, emit a transition event so clients can redirect to the running Foundry instance.
+    let _ = event_tx.send(ProgressEvent::new(
+        "transition",
+        "Installation complete — Foundry should be available shortly at /uploader",
+        Some(100.0),
+    ));
 
     HttpResponse::Ok().json(SuccessResponse {
         message: success_message.to_string(),
@@ -240,7 +246,7 @@ pub async fn download_and_extract(
 
     // Extract and cleanup
     if let Err(response) =
-        extract_and_cleanup(archive_path, target_directory, event_tx.clone()).await
+        extract_and_cleanup(archive_path.clone(), target_directory.clone(), event_tx.clone()).await
     {
         return response;
     }
@@ -249,6 +255,9 @@ pub async fn download_and_extract(
         "Successfully downloaded and extracted content from: {}",
         url
     );
+
+    // Increment download metric
+    crate::metrics::inc_download_install();
 
     // Complete installation
     complete_installation(
@@ -423,12 +432,15 @@ pub async fn upload_and_extract(
 
     // Extract and cleanup
     if let Err(response) =
-        extract_and_cleanup(archive_path, target_directory, event_tx.clone()).await
+        extract_and_cleanup(archive_path.clone(), target_directory.clone(), event_tx.clone()).await
     {
         return response;
     }
 
     info!("Successfully extracted uploaded content");
+
+    // Increment upload metric
+    crate::metrics::inc_upload_install();
 
     // Complete installation
     complete_installation(

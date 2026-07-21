@@ -7,6 +7,7 @@ mod initialization;
 mod launch;
 mod server;
 mod utils;
+mod metrics;
 
 use crate::utils::paths;
 use tokio::sync::oneshot;
@@ -33,6 +34,20 @@ async fn main() -> std::io::Result<()> {
             std::io::ErrorKind::Other,
             e.to_string(),
         ));
+    }
+
+    // If there's a cached last_installed.zip and REINSTALL_LAST_ZIP is enabled, extract it
+    let reinstall_enabled = std::env::var("REINSTALL_LAST_ZIP").unwrap_or_else(|_| "1".to_string());
+    let last_zip = format!("{}/last_installed.zip", &*paths::DATA_DIR);
+    if reinstall_enabled != "0" && !paths::FOUNDRY_SCRIPT_PATH.exists() && std::path::Path::new(&last_zip).exists() {
+        info!("Found cached installer at {} and no Foundry detected - reinstall enabled", last_zip);
+        let target = app_config.target_dir.clone();
+        // Create a temporary event channel for extraction progress (no subscribers)
+        let (event_tx, _event_rx) = tokio::sync::broadcast::channel::<crate::events::ProgressEvent>(10);
+        match crate::extractor::ExtractorService::extract_zip(last_zip.clone(), target, event_tx).await {
+            Ok(_) => info!("Reinstalled from cached archive: {}", last_zip),
+            Err(e) => error!("Failed to reinstall from cached archive {}: {}", last_zip, e),
+        }
     }
 
     // Check if we should directly launch Foundry

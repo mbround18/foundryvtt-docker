@@ -29,7 +29,7 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
 
     let app_state = web::Data::new(AppState {
         shutdown_sender: Arc::clone(&shared_tx),
-        event_channel: event_tx,
+        event_channel: event_tx.clone(),
     });
 
     info!(
@@ -43,15 +43,18 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
     let server_host = config.server_host.clone();
     let server_port = config.server_port;
 
-    // Start the server
+    // Primary application server
+    let app_state_for_server = app_state.clone();
     let server = HttpServer::new(move || {
         App::new()
             // Logging for Actix with more details
             .wrap(TracingLogger::default())
             // Add error handlers for 404 Not Found errors to redirect to root
             .wrap(ErrorHandlers::new().handler(StatusCode::NOT_FOUND, redirect_to_root))
+            // Allow CORS for all origins (simple wildcard)
+            .wrap(actix_web::middleware::DefaultHeaders::new().add(("Access-Control-Allow-Origin", "*")))
             // Store the app state
-            .app_data(app_state.clone())
+            .app_data(app_state_for_server.clone())
             // Serve the download endpoint and static files
             .route("/download", web::post().to(handlers::download_and_extract))
             .route("/upload", web::post().to(handlers::upload_and_extract))
@@ -59,18 +62,50 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
             .route("/dev-info", web::get().to(handlers::info))
             .service(Files::new("/", &static_files_dir).index_file("index.html"))
     })
-    .bind((server_host, server_port))?
+    .bind((server_host.clone(), server_port))?
     .run();
 
     let server_handle = server.handle();
 
-    // Spawn a task to wait for the shutdown signal
+    // Management server on port + 1 providing lifecycle, status and metrics
+    let mgmt_port = server_port + 1;
+    let mgmt_server_host = server_host.clone();
+    let mgmt_app_state = app_state.clone();
+    let mgmt = HttpServer::new(move || {
+        actix_web::App::new()
+            .wrap(TracingLogger::default())
+            .wrap(actix_web::middleware::DefaultHeaders::new().add(("Access-Control-Allow-Origin", "*")))
+            .app_data(mgmt_app_state.clone())
+            .route("/api/v1/manage/status", web::get().to(|| async {
+                actix_web::HttpResponse::Ok().json(serde_json::json!({"status":"ok","message":"server running"}))
+            }))
+            .route("/api/v1/manage/metrics", web::get().to(|| async {
+                let body = crate::metrics::render_text_metrics();
+                actix_web::HttpResponse::Ok()
+                    .insert_header((actix_web::http::header::CONTENT_TYPE, "text/plain; version=0.0.4"))
+                    .body(body)
+            }))
+    })
+    .bind((mgmt_server_host, mgmt_port))?
+    .run();
+
+    // Spawn a task to wait for the shutdown signal for the primary server
+    let server_handle_clone = server_handle.clone();
     tokio::spawn(async move {
-        // If we receive the shutdown signal, stop the server gracefully
         if rx.await.is_ok() {
             info!("Received shutdown signal, stopping Actix server");
-            server_handle.stop(true).await;
+            server_handle_clone.stop(true).await;
             info!("Actix server stopped, transitioning to process management mode");
+        }
+    });
+
+    // Spawn management server concurrently
+    let _mgmt_handle = mgmt.handle();
+    tokio::spawn(async move {
+        if let Err(e) = mgmt.await {
+            tracing::error!("Management server exited with error: {}", e);
+        } else {
+            tracing::info!("Management server exited");
         }
     });
 
