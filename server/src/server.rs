@@ -43,9 +43,14 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
     let server_host = config.server_host.clone();
     let server_port = config.server_port;
 
+    // Prepare a mgmt URL clone so the closure doesn't move `server_host`
+    let server_host_for_closure = server_host.clone();
+    let primary_docs_mgmt_url = format!("http://{}:{}/api/v1/docs", server_host_for_closure, server_port + 1);
+
     // Primary application server
     let app_state_for_server = app_state.clone();
     let server = HttpServer::new(move || {
+        let mgmt_redirect = primary_docs_mgmt_url.clone();
         App::new()
             // Logging for Actix with more details
             .wrap(TracingLogger::default())
@@ -65,7 +70,7 @@ pub async fn start_server(config: &AppConfig) -> std::io::Result<JoinHandle<std:
             }))
             // Redirect primary /api/v1/docs to management server (+1 port)
             .route("/api/v1/docs", web::get().to({
-                let mgmt_url = format!("http://{}:{}/api/v1/docs", server_host, server_port + 1);
+                let mgmt_url = mgmt_redirect.clone();
                 move || {
                     let url = mgmt_url.clone();
                     async move { actix_web::HttpResponse::Found().insert_header((actix_web::http::header::LOCATION, url)).finish() }
