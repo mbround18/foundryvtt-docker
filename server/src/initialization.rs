@@ -52,16 +52,23 @@ fn print_banner() -> Result<()> {
 
 fn print_system_info() -> Result<()> {
     // Collect basic system information for logs. Keep verbose details at debug level only.
-    let hostname = run_command("hostname", &[])?.trim().to_string();
-    let os = run_command(
+    // Prefer running `hostname`, but fall back to APPLICATION_HOST env or "unknown"
+    // when the binary isn't available (distroless images often omit coreutils).
+    let hostname = match run_command("hostname", &[]) {
+        Ok(h) => h.trim().to_string(),
+        Err(_) => env::var("APPLICATION_HOST").unwrap_or_else(|_| "unknown".to_string()),
+    };
+
+    let os = match run_command(
         "sh",
         &[
             "-c",
             "grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'",
         ],
-    )?
-    .trim()
-    .to_string();
+    ) {
+        Ok(s) => s.trim().to_string(),
+        Err(_) => "unknown".to_string(),
+    };
 
     // Log brief info for users; leave detailed diagnostics for debug-only logs
     info!("System: host='{}' os='{}'", hostname, os);

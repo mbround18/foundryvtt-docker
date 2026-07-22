@@ -39,22 +39,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --target x86_64-unknown-linux-musl \
     && mv target/x86_64-unknown-linux-musl/release/foundry-watcher target/release/foundry-watcher
 
-FROM node:${NODE_VERSION}-alpine AS runtime
+FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime
 
-ARG CROC_VERSION=11.7.2
-# Install only essential runtime packages; keep image minimal
-RUN apk add --no-cache \
-    curl \
-    ca-certificates \
-    bash \
-    && update-ca-certificates || true \
-    && curl -L https://github.com/schollz/croc/releases/download/v${CROC_VERSION}/croc_v${CROC_VERSION}_Linux-64bit.tar.gz \
-    | tar -xz -C /usr/local/bin/ \
-    && chmod +x /usr/local/bin/croc
-
-# Copy the statically-built Rust binary and static assets as the existing non-root 'node' user
-COPY --from=builder --chown=node:node /application/target/release/foundry-watcher /usr/local/bin/foundry-watcher
-COPY --chown=node:node ./server/static /foundry-watcher/frontend
+# Final image is distroless (no package manager or shell). Keep it minimal.
+# Copy the statically-built Rust binary and static assets into the image.
+COPY --from=builder /application/target/release/foundry-watcher /usr/local/bin/foundry-watcher
+COPY ./server/static /foundry-watcher/frontend
 
 ENV APPLICATION_HOST="foundry.vtt" \
     APPLICATION_PORT="4444" \
@@ -68,17 +58,13 @@ ENV APPLICATION_HOST="foundry.vtt" \
 
 EXPOSE ${APPLICATION_PORT}
 
+# Use a conventional working dir; volumes will typically be mounted here in production
 WORKDIR ${DATA_DIR}
-# Create directories and set ownership in a single layer
-RUN mkdir -p /foundryvtt /foundrydata /foundry-watcher/frontend \
-    && chown -R node:node /foundry-watcher /foundryvtt /foundrydata \
-    && chmod -R 755 /foundry-watcher /foundryvtt /foundrydata
 
-# Run as the unprivileged node user (already present in official node images)
-USER node
+# Distroless images lack curl/shell so avoid HEALTHCHECK that requires them.
+# Rely on external probes or orchestration health checks instead.
 
-# Lightweight healthcheck using curl (curl present from apk)
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS "http://localhost:${SERVER_PORT:-4444}/" || exit 1
+# The distroless nodejs image runs as a non-root user by default; ensure binary is executable
+# (COPY preserves mode from the build context or builder stage).
 
 ENTRYPOINT ["/usr/local/bin/foundry-watcher"]

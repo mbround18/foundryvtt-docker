@@ -11,9 +11,7 @@
   "paths": {
     "/api/v1/info": {
       "get": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "info",
         "responses": {
           "200": {
@@ -31,9 +29,7 @@
     },
     "/api/v1/k8s/live": {
       "get": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "k8s_live",
         "responses": {
           "200": {
@@ -44,9 +40,7 @@
     },
     "/api/v1/k8s/ready": {
       "get": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "k8s_ready",
         "responses": {
           "200": {
@@ -60,9 +54,7 @@
     },
     "/api/v1/k8s/startup": {
       "get": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "k8s_startup",
         "responses": {
           "200": {
@@ -73,9 +65,7 @@
     },
     "/api/v1/manage/ingest": {
       "post": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "ingest_metric",
         "requestBody": {
           "content": {
@@ -103,9 +93,7 @@
     },
     "/api/v1/status": {
       "get": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "status",
         "responses": {
           "200": {
@@ -123,9 +111,7 @@
     },
     "/download": {
       "post": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "download_and_extract",
         "requestBody": {
           "content": {
@@ -163,9 +149,7 @@
     },
     "/upload": {
       "post": {
-        "tags": [
-          "crate::handlers"
-        ],
+        "tags": ["crate::handlers"],
         "operationId": "upload_and_extract",
         "responses": {
           "200": {
@@ -206,11 +190,7 @@
     "schemas": {
       "BuildInfo": {
         "type": "object",
-        "required": [
-          "sha",
-          "ref",
-          "repository"
-        ],
+        "required": ["sha", "ref", "repository"],
         "properties": {
           "ref": {
             "type": "string",
@@ -228,9 +208,7 @@
       },
       "ErrorResponse": {
         "type": "object",
-        "required": [
-          "error"
-        ],
+        "required": ["error"],
         "properties": {
           "error": {
             "type": "string"
@@ -272,9 +250,7 @@
       },
       "SuccessResponse": {
         "type": "object",
-        "required": [
-          "message"
-        ],
+        "required": ["message"],
         "properties": {
           "message": {
             "type": "string"
@@ -283,9 +259,7 @@
       },
       "UrlPayload": {
         "type": "object",
-        "required": [
-          "url"
-        ],
+        "required": ["url"],
         "properties": {
           "url": {
             "type": "string"
