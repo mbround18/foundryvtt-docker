@@ -68,13 +68,48 @@ pub async fn launch_foundry(args: &[&str], mut shutdown_rx: watch::Receiver<bool
             script_path_owned, args
         );
 
+        // Find the absolute path to `node` (avoid relying on shell PATH semantics inside containers)
+        fn find_executable(name: &str) -> Option<String> {
+            // Check common absolute locations first
+            let common = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+            for dir in &common {
+                let p = std::path::Path::new(dir).join(name);
+                if p.exists() && p.metadata().map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                    return Some(p.to_string_lossy().to_string());
+                }
+            }
+            // Then scan PATH env
+            if let Ok(path) = std::env::var("PATH") {
+                for part in path.split(':') {
+                    let p = std::path::Path::new(part).join(name);
+                    if p.exists() && p.metadata().map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                        return Some(p.to_string_lossy().to_string());
+                    }
+                }
+            }
+            None
+        }
+
+        let node_exec = find_executable("node");
+        let node_cmd = match node_exec {
+            Some(ref p) => p.as_str(),
+            None => {
+                error!("Node runtime not found in image PATH or common locations; cannot launch FoundryVTT");
+                crate::metrics::set_foundry_up(false);
+                if sleep_or_shutdown(Duration::from_secs(5), &mut shutdown_rx).await {
+                    return;
+                }
+                continue;
+            }
+        };
+
         // Invoke node directly rather than through `npx --yes node ...`: npx forks
         // its own `sh -c "node" ...` wrapper around the real process, so killing
         // the immediate child (npx) on shutdown left the actual Foundry `node`
         // process running as an orphan, still bound to the port. node's presence
         // is already required and checked at startup (initialization.rs), so npx
         // added nothing here beyond an extra process layer to lose track of.
-        let mut cmd = Command::new("node");
+        let mut cmd = Command::new(node_cmd);
         cmd.arg(&script_path_owned)
             .args(args)
             .stdout(Stdio::inherit())
