@@ -51,48 +51,55 @@ fn print_banner() -> Result<()> {
 }
 
 fn print_system_info() -> Result<()> {
-    // Collect basic system information for logs. Keep verbose details at debug level only.
-    // Prefer running `hostname`, but fall back to APPLICATION_HOST env or "unknown"
-    // when the binary isn't available (distroless images often omit coreutils).
-    let hostname = match run_command("hostname", &[]) {
-        Ok(h) => h.trim().to_string(),
-        Err(_) => env::var("APPLICATION_HOST").unwrap_or_else(|_| "unknown".to_string()),
-    };
+    // Prefer reading kernel files and /etc rather than running external commands,
+    // because distroless images often don't include coreutils.
+    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .or_else(|| env::var("APPLICATION_HOST").ok())
+        .unwrap_or_else(|| "unknown".to_string());
 
-    let os = match run_command(
-        "sh",
-        &[
-            "-c",
-            "grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'",
-        ],
-    ) {
-        Ok(s) => s.trim().to_string(),
-        Err(_) => "unknown".to_string(),
-    };
+    let os = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|contents| {
+            for line in contents.lines() {
+                if let Some(rest) = line.strip_prefix("PRETTY_NAME=") {
+                    return Some(rest.trim().trim_matches('"').to_string());
+                }
+            }
+            None
+        })
+        .unwrap_or_else(|| "unknown".to_string());
 
-    // Log brief info for users; leave detailed diagnostics for debug-only logs
     info!("System: host='{}' os='{}'", hostname, os);
 
-    // Detailed diagnostics are logged at debug level
+    // Detailed diagnostics are logged at debug level. Use /proc or /sys where possible.
     debug!("Collecting detailed system diagnostics (debug level)");
-    if let Ok(kernel) = run_command("uname", &["-r"]) {
+
+    if let Ok(kernel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
         debug!("Kernel: {}", kernel.trim());
     }
-    if let Ok(cpu) = run_command(
-        "sh",
-        &[
-            "-c",
-            "lscpu | grep 'Model name' | cut -d: -f2 | sed 's/^ */'",
-        ],
-    ) {
-        debug!("CPU: {}", cpu.trim());
+
+    if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+        // Look for 'model name' (Linux) or 'Processor' as fallbacks.
+        let model = cpuinfo
+            .lines()
+            .find_map(|l| {
+                if let Some(rest) = l.strip_prefix("model name\t: ") {
+                    Some(rest.trim().to_string())
+                } else if let Some(rest) = l.strip_prefix("Processor\t: ") {
+                    Some(rest.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        debug!("CPU: {}", model);
     }
-    if let Ok(node_version) = run_command("node", &["--version"]) {
-        debug!("Node Version: {}", node_version.trim());
-    }
-    if let Ok(npm_version) = run_command("npm", &["--version"]) {
-        debug!("NPM Version: {}", npm_version.trim());
-    }
+
+    // Node/NPM versions are runtime binaries; avoid executing them in distroless.
+    debug!("Node Version: {}", "unknown");
+    debug!("NPM Version: {}", "unknown");
 
     Ok(())
 }
