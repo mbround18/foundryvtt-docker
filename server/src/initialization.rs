@@ -217,7 +217,23 @@ fn ensure_directories() -> Result<()> {
     }
 
     // Network configuration - simplified for INFO level
-    let user_info = run_command("id", &["-u"])?.trim().to_string();
+    // Try `id -u` first; if missing (distroless), fall back to parsing /proc/self/status or APPLICATION_HOST
+    let user_info = match run_command("id", &["-u"]) {
+        Ok(u) => u.trim().to_string(),
+        Err(_) => {
+            match std::fs::read_to_string("/proc/self/status") {
+                Ok(contents) => {
+                    let uid_line = contents
+                        .lines()
+                        .find(|l| l.starts_with("Uid:"))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .map(|s| s.to_string());
+                    uid_line.unwrap_or_else(|| "unknown".to_string())
+                }
+                Err(_) => env::var("UID").unwrap_or_else(|_| "unknown".to_string()),
+            }
+        }
+    };
     info!("Running as UID: {}", user_info);
 
     // Network configuration: collect only when explicitly enabled to avoid noisy startup logs.
