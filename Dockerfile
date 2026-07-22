@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --target x86_64-unknown-linux-musl \
     && mv target/x86_64-unknown-linux-musl/release/foundry-watcher target/release/foundry-watcher
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime
+FROM node:24-slim AS runtime
 
 # Final image is distroless (no package manager or shell). Keep it minimal.
 # Copy the statically-built Rust binary and static assets into the image.

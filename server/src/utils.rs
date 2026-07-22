@@ -66,18 +66,15 @@ pub async fn ensure_instrumentation_shim(main_js: &Path) {
         return;
     };
 
-    // CARGO_MANIFEST_DIR is already .../server (where this crate's Cargo.toml
-    // lives), so the resources dir is a direct child - no extra "server/" segment.
-    let shim_src = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/resources/foundry_instrument.js"
-    );
+    // Embed the instrumentation shim into the binary at compile time so it's
+    // always available at runtime (distroless images don't expose source paths).
+    const SHIM_CONTENT: &str = include_str!("../resources/foundry_instrument.js");
     let shim_dest = dir.join("foundry_instrument.js");
     if !shim_dest.exists() {
-        match tokio::fs::copy(shim_src, &shim_dest).await {
-            Ok(_) => info!("Copied instrumentation shim to {}", shim_dest.display()),
+        match tokio::fs::write(&shim_dest, SHIM_CONTENT).await {
+            Ok(_) => info!("Wrote embedded instrumentation shim to {}", shim_dest.display()),
             Err(e) => {
-                warn!("Failed to copy instrumentation shim: {}", e);
+                warn!("Failed to write instrumentation shim: {}", e);
                 return;
             }
         }
