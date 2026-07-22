@@ -1,6 +1,7 @@
 use crate::config::AppConfig;
 use crate::utils;
 use std::process::Stdio;
+use std::os::unix::fs::PermissionsExt;
 use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::time::{Duration, sleep};
