@@ -2,6 +2,18 @@ ARG RUST_VERSION=1.97.1
 ARG NODE_VERSION=26
 FROM rust:${RUST_VERSION}-alpine AS builder
 
+# Build provenance: passed in via --build-arg from CI (GitHub Actions already
+# exposes these as GITHUB_SHA/GITHUB_REF_NAME/GITHUB_REPOSITORY). The build
+# context excludes .git (.dockerignore), so server/build.rs can't read git
+# directly here - it relies on these instead, baking them into the binary at
+# compile time and surfacing them at GET /api/v1/info.
+ARG GITHUB_SHA=unknown
+ARG GITHUB_REF_NAME=unknown
+ARG GITHUB_REPOSITORY=unknown
+ENV GITHUB_SHA=${GITHUB_SHA} \
+    GITHUB_REF_NAME=${GITHUB_REF_NAME} \
+    GITHUB_REPOSITORY=${GITHUB_REPOSITORY}
+
 WORKDIR /application
 
 COPY Cargo.toml Cargo.lock ./
@@ -30,29 +42,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM node:${NODE_VERSION}-alpine AS runtime
 
 ARG CROC_VERSION=11.7.2
+# Install only essential runtime packages; keep image minimal
 RUN apk add --no-cache \
     curl \
-    iproute2 \
-    net-tools \
-    shadow \
-    sudo \
+    ca-certificates \
     bash \
+    && update-ca-certificates || true \
     && curl -L https://github.com/schollz/croc/releases/download/v${CROC_VERSION}/croc_v${CROC_VERSION}_Linux-64bit.tar.gz \
     | tar -xz -C /usr/local/bin/ \
-    && groupdel $(getent group 1000 | cut -d: -f1) 2>/dev/null || true \
-    && userdel -f $(getent passwd 1000 | cut -d: -f1) 2>/dev/null || true \
-    && groupadd -g 1001 sudo \
-    && groupadd -g 1000 node \
-    && useradd -m -u 1000 -g 1000 -s /bin/bash node \
-    && usermod -aG sudo node \
-    && echo "node ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+    && chmod +x /usr/local/bin/croc
 
-# Copy the binary ensuring it exists and is executable
-COPY --from=builder --chmod=0755 /application/target/release/foundry-watcher /usr/local/bin/foundry-watcher
-# Add better verification that the file exists and is executable
-RUN ls -la /usr/local/bin/foundry-watcher && \
-    chmod +x /usr/local/bin/foundry-watcher && \
-    chown node:node /usr/local/bin/foundry-watcher
+# Copy the statically-built Rust binary and static assets as the existing non-root 'node' user
+COPY --from=builder --chown=node:node /application/target/release/foundry-watcher /usr/local/bin/foundry-watcher
+COPY --chown=node:node ./server/static /foundry-watcher/frontend
 
 ENV APPLICATION_HOST="foundry.vtt" \
     APPLICATION_PORT="4444" \
@@ -67,22 +69,16 @@ ENV APPLICATION_HOST="foundry.vtt" \
 EXPOSE ${APPLICATION_PORT}
 
 WORKDIR ${DATA_DIR}
-COPY ./server/static /foundry-watcher/frontend
+# Create directories and set ownership in a single layer
 RUN mkdir -p /foundryvtt /foundrydata /foundry-watcher/frontend \
-    && chown -R node:node /foundry-watcher/frontend \
-    && chmod -R 755 /foundry-watcher/frontend \
-    && chown -R node:node /foundryvtt \
-    && chmod -R 755 /foundryvtt \
-    && chown -R node:node /foundrydata \
-    && chmod -R 755 /foundrydata \
-    && npm install -g npm
+    && chown -R node:node /foundry-watcher /foundryvtt /foundrydata \
+    && chmod -R 755 /foundry-watcher /foundryvtt /foundrydata
 
+# Run as the unprivileged node user (already present in official node images)
 USER node
 
-RUN ls -la /usr/local/bin/foundry-watcher && \
-    chmod +x /usr/local/bin/foundry-watcher && \
-    chown node:node /usr/local/bin/foundry-watcher
+# Lightweight healthcheck using curl (curl present from apk)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -fsS "http://localhost:${SERVER_PORT:-4444}/" || exit 1
 
-
-# Set the entrypoint to run the Rust application directly
 ENTRYPOINT ["/usr/local/bin/foundry-watcher"]

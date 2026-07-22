@@ -7,7 +7,6 @@ pub struct AppConfig {
     pub server_host: String,
     pub target_dir: String,
     pub foundry_args: Vec<String>,
-    pub foundry_script: String,
 }
 
 impl AppConfig {
@@ -25,8 +24,7 @@ impl AppConfig {
 
         let target_dir = get_target_directory();
 
-        let foundry_host =
-            env::var("APPLICATION_HOST").unwrap_or("foundry.vtt".to_string());
+        let foundry_host = env::var("APPLICATION_HOST").unwrap_or("foundry.vtt".to_string());
 
         let foundry_args = vec![
             format!("--dataPath={}", *paths::DATA_DIR),
@@ -36,15 +34,12 @@ impl AppConfig {
             "--proxySSL".to_string(),
         ];
 
-        let foundry_script = paths::FOUNDRY_SCRIPT_PATH.to_string_lossy().to_string();
-
         Self {
             static_files_dir,
             server_port,
             server_host,
             target_dir,
             foundry_args,
-            foundry_script,
         }
     }
 }

@@ -1,5 +1,7 @@
 use lazy_static::lazy_static;
-use prometheus::{Encoder, TextEncoder, IntCounter, IntGauge, Registry, IntCounterVec, HistogramVec, Histogram};
+use prometheus::{
+    Encoder, Histogram, HistogramVec, IntCounter, IntCounterVec, IntGauge, Registry, TextEncoder,
+};
 
 lazy_static! {
     static ref REGISTRY: Registry = Registry::new_custom(Some("foundry".into()), None).unwrap();
@@ -49,8 +51,12 @@ pub fn set_foundry_up(up: bool) {
 }
 
 pub fn record_http(method: &str, path: &str, status: &str, duration_secs: f64) {
-    HTTP_REQUESTS_TOTAL.with_label_values(&[method, status, path]).inc();
-    HTTP_REQUEST_DURATION_SECONDS.with_label_values(&[method, path]).observe(duration_secs);
+    HTTP_REQUESTS_TOTAL
+        .with_label_values(&[method, status, path])
+        .inc();
+    HTTP_REQUEST_DURATION_SECONDS
+        .with_label_values(&[method, path])
+        .observe(duration_secs);
 }
 
 pub fn socket_connected() {
@@ -66,7 +72,9 @@ pub fn render_text_metrics() -> String {
     let encoder = TextEncoder::new();
     let metric_families = REGISTRY.gather();
     let mut buffer = Vec::new();
-    encoder.encode(&metric_families, &mut buffer).unwrap_or_default();
+    encoder
+        .encode(&metric_families, &mut buffer)
+        .unwrap_or_default();
     String::from_utf8(buffer).unwrap_or_default()
 }
 

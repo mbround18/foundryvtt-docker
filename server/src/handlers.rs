@@ -6,13 +6,13 @@ use actix_multipart::Multipart;
 use actix_web::{HttpResponse, Responder, web};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use serde_json::Value;
 use std::path::Path;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 use tracing::{debug, error, info, warn};
-use serde_json::Value;
+use utoipa::ToSchema;
 
 #[derive(Deserialize, ToSchema)]
 pub struct UrlPayload {
@@ -40,17 +40,31 @@ pub struct IngestMetric {
     pub event: Option<String>,
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct BuildInfo {
+    /// Git commit SHA this binary was built from (GITHUB_SHA in CI)
+    pub sha: String,
+    /// Git branch or tag this binary was built from (GITHUB_REF_NAME in CI)
+    pub r#ref: String,
+    /// GitHub "owner/repo" this binary was built from (GITHUB_REPOSITORY in CI)
+    pub repository: String,
+}
+
 #[utoipa::path(
     get,
-    path = "/api/v1/dev-info",
+    path = "/api/v1/info",
     responses(
-        (status = 200, description = "Server info", body = SuccessResponse)
+        (status = 200, description = "Build info: git sha, ref, and repository", body = BuildInfo)
     )
 )]
 pub async fn info() -> impl Responder {
-    // This endpoint can be used to check the server status or provide information
-    HttpResponse::Ok().json(SuccessResponse {
-        message: "Server is running".to_string(),
+    // Baked in at compile time by build.rs - see server/build.rs. Only the
+    // non-sensitive GITHUB_* values (sha, ref, repository) are captured; no
+    // other env vars or secrets are read or exposed here.
+    HttpResponse::Ok().json(BuildInfo {
+        sha: env!("BUILD_GIT_SHA").to_string(),
+        r#ref: env!("BUILD_GIT_REF").to_string(),
+        repository: env!("BUILD_REPOSITORY").to_string(),
     })
 }
 
@@ -131,32 +145,12 @@ async fn extract_and_cleanup(
             Err(e) => warn!("Failed to cache last installed archive to {}: {}", dest, e),
         }
 
-        // Try to inject the instrumentation shim into the extracted Foundry app
-        let foundry_script = crate::utils::paths::FOUNDRY_SCRIPT_PATH.clone();
-        if foundry_script.exists() {
-            if let Some(dir) = foundry_script.parent() {
-                let shim_src = concat!(env!("CARGO_MANIFEST_DIR"), "/server/resources/foundry_instrument.js");
-                let shim_dest = dir.join("foundry_instrument.js");
-                match fs::copy(shim_src, &shim_dest).await {
-                    Ok(_) => info!("Copied instrumentation shim to {}", shim_dest.display()),
-                    Err(e) => warn!("Failed to copy shim: {}", e),
-                }
-
-                // Patch main.js to require the shim at top if not already present
-                let main_path = dir.join("main.js");
-                if main_path.exists() {
-                    if let Ok(contents) = tokio::fs::read_to_string(&main_path).await {
-                        if !contents.contains("foundry_instrument.js") {
-                            let patched = format!("require(\"./foundry_instrument.js\");\n{}", contents);
-                            if let Err(e) = tokio::fs::write(&main_path, patched).await {
-                                warn!("Failed to patch main.js with shim: {}", e);
-                            } else {
-                                info!("Patched main.js to load instrumentation shim");
-                            }
-                        }
-                    }
-                }
-            }
+        // Inject the instrumentation shim into the extracted Foundry app. This also
+        // runs again before every launch (see launch.rs) since a fresh extraction
+        // isn't the only path to a runnable main.js - restarts with an
+        // already-installed Foundry skip straight to launching.
+        if let Some(foundry_script) = crate::utils::find_foundry_script() {
+            crate::utils::ensure_instrumentation_shim(&foundry_script).await;
         }
     }
 
@@ -185,8 +179,15 @@ pub async fn ingest_metric(body: web::Json<Value>) -> impl Responder {
             "http" => {
                 let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("GET");
                 let path = body.get("path").and_then(|v| v.as_str()).unwrap_or("/");
-                let status = body.get("status").and_then(|v| v.as_u64()).map(|s| s.to_string()).unwrap_or_else(|| "0".to_string());
-                let duration_ms = body.get("duration_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let status = body
+                    .get("status")
+                    .and_then(|v| v.as_u64())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "0".to_string());
+                let duration_ms = body
+                    .get("duration_ms")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
                 crate::metrics::record_http(method, path, &status, duration_ms / 1000.0);
             }
             "socket" => {
@@ -201,7 +202,9 @@ pub async fn ingest_metric(body: web::Json<Value>) -> impl Responder {
             _ => {}
         }
     }
-    HttpResponse::Ok().json(SuccessResponse { message: "ingested".to_string() })
+    HttpResponse::Ok().json(SuccessResponse {
+        message: "ingested".to_string(),
+    })
 }
 
 /// Completes the installation process by checking for Foundry and shutting down the installer
@@ -210,37 +213,78 @@ async fn complete_installation(
     app_state: web::Data<AppState>,
     success_message: &str,
 ) -> HttpResponse {
-    // Send completion event
-    let _ = event_tx.send(ProgressEvent::new(
-        "complete",
-        "Download and extraction complete!",
-        Some(100.0),
-    ));
-
-    // Check for foundry script existence
-    let foundry_script_path = Path::new("/foundryvtt/resources/app/main.js");
-    if foundry_script_path.exists() {
-        info!(
-            "Foundry main.js detected after extraction: {}",
-            foundry_script_path.display()
-        );
-    } else {
-        warn!(
-            "Foundry main.js not found at expected path after extraction: {}",
-            foundry_script_path.display()
-        );
+    // Check for foundry script existence at whichever layout the archive extracted to,
+    // and parse its version out of the sibling package.json if possible.
+    let foundry_script_path = crate::utils::find_foundry_script();
+    let foundry_version = crate::utils::foundry_version();
+    match (&foundry_script_path, &foundry_version) {
+        (Some(path), Some(version)) => {
+            info!(
+                "Foundry VTT v{} detected after extraction: {}",
+                version,
+                path.display()
+            );
+            let _ = event_tx.send(ProgressEvent::new(
+                "installing",
+                &format!("Installing Foundry VTT v{}...", version),
+                Some(95.0),
+            ));
+        }
+        (Some(path), None) => {
+            info!(
+                "Foundry main.js detected after extraction: {} (version unknown)",
+                path.display()
+            );
+        }
+        (None, _) => {
+            warn!("Foundry main.js not found at any known path after extraction");
+        }
     }
 
-    // Do NOT shut down the server automatically so the web interface remains available.
-    // Instead, emit a transition event so clients can redirect to the running Foundry instance.
+    // Send completion event
+    let complete_message = match &foundry_version {
+        Some(version) => format!(
+            "Download and extraction complete! Installed Foundry VTT v{}.",
+            version
+        ),
+        None => "Download and extraction complete!".to_string(),
+    };
     let _ = event_tx.send(ProgressEvent::new(
-        "transition",
-        "Installation complete — Foundry should be available shortly at /uploader",
+        "complete",
+        &complete_message,
         Some(100.0),
     ));
 
+    // Tell clients we're handing off to Foundry, then shut the installer server
+    // down so main.rs falls through to launch_foundry_process(). The frontend
+    // waits 30s after the "complete" event before it starts polling for Foundry,
+    // so a short grace period here just ensures this response and the SSE
+    // "transition" message make it out before the server stops accepting requests.
+    let _ = event_tx.send(ProgressEvent::new(
+        "transition",
+        "Installation complete — restarting to launch Foundry",
+        Some(100.0),
+    ));
+
+    let shutdown_sender = app_state.shutdown_sender.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let sender = shutdown_sender.lock().unwrap().take();
+        if let Some(sender) = sender {
+            info!("Installation complete, shutting down installer server to launch Foundry");
+            let _ = sender.send(());
+        } else {
+            warn!("Shutdown sender already taken; skipping duplicate shutdown trigger");
+        }
+    });
+
+    let final_message = match &foundry_version {
+        Some(version) => format!("{} (Foundry VTT v{})", success_message, version),
+        None => success_message.to_string(),
+    };
+
     HttpResponse::Ok().json(SuccessResponse {
-        message: success_message.to_string(),
+        message: final_message,
     })
 }
 
@@ -336,8 +380,12 @@ pub async fn download_and_extract(
     }
 
     // Extract and cleanup
-    if let Err(response) =
-        extract_and_cleanup(archive_path.clone(), target_directory.clone(), event_tx.clone()).await
+    if let Err(response) = extract_and_cleanup(
+        archive_path.clone(),
+        target_directory.clone(),
+        event_tx.clone(),
+    )
+    .await
     {
         return response;
     }
@@ -531,8 +579,12 @@ pub async fn upload_and_extract(
     }
 
     // Extract and cleanup
-    if let Err(response) =
-        extract_and_cleanup(archive_path.clone(), target_directory.clone(), event_tx.clone()).await
+    if let Err(response) = extract_and_cleanup(
+        archive_path.clone(),
+        target_directory.clone(),
+        event_tx.clone(),
+    )
+    .await
     {
         return response;
     }
@@ -551,59 +603,50 @@ pub async fn upload_and_extract(
     .await
 }
 
-// --- Kubernetes lifecycle placeholders and status endpoint (module scope) ---
-#[derive(Debug, Deserialize, ToSchema, Clone)]
-pub struct K8sAction {
-    pub name: Option<String>,
-    pub image: Option<String>,
-    pub replicas: Option<u32>,
-    pub manifest: Option<Value>,
-}
+// --- Kubernetes probe endpoints (module scope) ---
+// This container doesn't orchestrate Kubernetes (no client, no manifests) - it just
+// needs to answer the standard probes so a Deployment/StatefulSet can supervise it.
 
 #[utoipa::path(
-    post,
-    path = "/api/v1/k8s/deploy",
-    request_body = K8sAction,
-    responses((status = 200, description = "Deployment started", body = SuccessResponse))
+    get,
+    path = "/api/v1/k8s/live",
+    responses((status = 200, description = "Process is alive"))
 )]
-pub async fn k8s_deploy(body: web::Json<K8sAction>) -> impl Responder {
-    let id = format!("deploy-{}", chrono::Utc::now().timestamp());
-    info!("K8s deploy requested: {:?}, job_id={}", body.0, id);
-    HttpResponse::Ok().json(serde_json::json!({"job_id": id, "status": "started"}))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/k8s/scale",
-    request_body = K8sAction,
-    responses((status = 200, description = "Scale request acknowledged", body = SuccessResponse))
-)]
-pub async fn k8s_scale(body: web::Json<K8sAction>) -> impl Responder {
-    info!("K8s scale requested: {:?}", body.0);
-    HttpResponse::Ok().json(serde_json::json!({"status": "scaling", "requested": body.0.replicas}))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/k8s/delete",
-    request_body = K8sAction,
-    responses((status = 200, description = "Delete request acknowledged", body = SuccessResponse))
-)]
-pub async fn k8s_delete(body: web::Json<K8sAction>) -> impl Responder {
-    info!("K8s delete requested: {:?}", body.0);
-    HttpResponse::Ok().json(serde_json::json!({"status": "deleted", "name": body.0.name}))
+pub async fn k8s_live() -> impl Responder {
+    // Reaching this handler at all proves the process is alive and the
+    // management server's event loop is responsive.
+    HttpResponse::Ok().json(serde_json::json!({"status": "ok"}))
 }
 
 #[utoipa::path(
     get,
-    path = "/api/v1/k8s/{name}/status",
-    responses((status = 200, description = "Resource status", body = SuccessResponse))
+    path = "/api/v1/k8s/startup",
+    responses((status = 200, description = "Startup sequence complete"))
 )]
-pub async fn k8s_status(path: web::Path<(String,)>) -> impl Responder {
-    let name = &path.0;
-    info!("K8s status requested for: {}", name);
-    // Placeholder status
-    HttpResponse::Ok().json(serde_json::json!({"name": name, "status": "Running", "replicas": 1}))
+pub async fn k8s_startup() -> impl Responder {
+    // main.rs runs initialization::initialize() and binds both servers before
+    // this route is ever reachable, so a 200 here already means startup finished.
+    HttpResponse::Ok().json(serde_json::json!({"status": "ok"}))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/k8s/ready",
+    responses(
+        (status = 200, description = "Ready to serve traffic"),
+        (status = 503, description = "Handing off from installer to Foundry")
+    )
+)]
+pub async fn k8s_ready(app_state: web::Data<AppState>) -> impl Responder {
+    // Ready except for the brief window between "installer triggered shutdown
+    // to hand off to Foundry" and "Foundry process is actually up".
+    let installer_serving = app_state.shutdown_sender.lock().unwrap().is_some();
+    let foundry_up = crate::metrics::get_foundry_up() == 1;
+    if installer_serving || foundry_up {
+        HttpResponse::Ok().json(serde_json::json!({"status": "ready"}))
+    } else {
+        HttpResponse::ServiceUnavailable().json(serde_json::json!({"status": "not_ready"}))
+    }
 }
 
 #[utoipa::path(
@@ -612,7 +655,13 @@ pub async fn k8s_status(path: web::Path<(String,)>) -> impl Responder {
     responses((status = 200, description = "Server status", body = SuccessResponse))
 )]
 pub async fn status() -> impl Responder {
-    // Build a simple status including foundry_process_up gauge if available
+    // Build a simple status including foundry_process_up gauge and, if Foundry
+    // is installed, the version parsed from its package.json
     let foundry_up = crate::metrics::get_foundry_up();
-    HttpResponse::Ok().json(serde_json::json!({"status": "ok", "foundry_process_up": foundry_up}))
+    let foundry_version = crate::utils::foundry_version();
+    HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "foundry_process_up": foundry_up,
+        "foundry_version": foundry_version,
+    }))
 }

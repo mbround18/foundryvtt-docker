@@ -215,7 +215,8 @@ fn ensure_directories() -> Result<()> {
 
     // Network configuration: collect only when explicitly enabled to avoid noisy startup logs.
     // Enable by setting VERBOSE_DIAGNOSTICS=1 in the environment.
-    let verbose_diags = std::env::var("VERBOSE_DIAGNOSTICS").unwrap_or_else(|_| "0".to_string()) == "1";
+    let verbose_diags =
+        std::env::var("VERBOSE_DIAGNOSTICS").unwrap_or_else(|_| "0".to_string()) == "1";
     if verbose_diags {
         debug!("Network configuration (verbose):");
         if Command::new("ip").arg("addr").arg("show").status().is_ok() {

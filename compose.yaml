@@ -1,0 +1,67 @@
+# This file doubles as a `docker buildx bake` target list - run
+# `docker buildx bake -f compose.yaml --print` to see the resolved build plan,
+# or `docker buildx bake -f compose.yaml` to build with the same BuildKit
+# caching/platform settings below (bake understands the `build:` section of a
+# Compose file directly, no separate docker-bake.hcl needed). Note: CI itself
+# builds via a Dagger pipeline (see .github/workflows/release.yml), not this
+# file - this is for local/dev builds and ad-hoc `docker buildx bake` runs.
+services:
+  foundry:
+    container_name: foundryvtt
+    build:
+      context: .
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+      args:
+        RUST_VERSION: ${RUST_VERSION:-1.96}
+        NODE_VERSION: ${NODE_VERSION:-22}
+        # Build provenance surfaced at GET /api/v1/info (see server/build.rs).
+        # Blank locally is fine - build.rs falls back to `git rev-parse` when
+        # these aren't set. Only meaningful when actually building in CI or
+        # explicitly exported before running `docker compose build`/`bake`.
+        GITHUB_SHA: ${GITHUB_SHA:-}
+        GITHUB_REF_NAME: ${GITHUB_REF_NAME:-}
+        GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:-}
+      # Local BuildKit cache, reused across builds without needing a registry
+      # or CI-specific backend (e.g. GHA cache). Safe to delete anytime.
+      cache_from:
+        - type=local,src=.buildx-cache
+      cache_to:
+        - type=local,dest=.buildx-cache,mode=max
+    image: mbround18/foundryvtt-docker:latest
+    user: "1000:1000"
+    ports:
+      - "4444:4444"
+      - "3000:3000"
+    volumes:
+      - data:/foundrydata
+      - app:/foundryvtt
+    environment:
+      APPLICATION_DIR: /foundryvtt
+      DATA_DIR: /foundrydata
+      APPLICATION_HOST: foundry.vtt
+      SSL_PROXY: "true"
+      RUST_LOG: "debug"
+      EMPTY_APP_DIR_ON_START: "true"
+    restart: no
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4444"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+# Define named volumes for persistence
+volumes:
+  data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${FOUNDRY_DATA_PATH:-./tmp/data}
+  app:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${FOUNDRY_APP_PATH:-./tmp/app}

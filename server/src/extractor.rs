@@ -125,24 +125,42 @@ impl ExtractorService {
                         if entry.name().ends_with('/') {
                             if let Err(e) = std::fs::create_dir_all(&outpath) {
                                 error!("Failed to create directory {}: {}", outpath.display(), e);
-                                extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to create directory: {}", e)));
+                                extract_err = Some(std::io::Error::new(
+                                    std::io::ErrorKind::Other,
+                                    format!("Failed to create directory: {}", e),
+                                ));
                                 break;
                             }
                             continue;
                         }
 
                         // Detect symlink by unix_mode if available
-                        let is_symlink = entry.unix_mode().map(|m| (m & 0o170000) == 0o120000).unwrap_or(false);
+                        let is_symlink = entry
+                            .unix_mode()
+                            .map(|m| (m & 0o170000) == 0o120000)
+                            .unwrap_or(false);
                         if is_symlink {
                             // Try to read symlink target from the entry contents
                             let mut target_text = String::new();
                             if let Err(e) = entry.read_to_string(&mut target_text) {
-                                warn!("Failed to read symlink target for {}: {}", outpath.display(), e);
+                                warn!(
+                                    "Failed to read symlink target for {}: {}",
+                                    outpath.display(),
+                                    e
+                                );
                             }
-                            warn!("Skipping symlink {} -> {}", outpath.display(), target_text.trim());
+                            warn!(
+                                "Skipping symlink {} -> {}",
+                                outpath.display(),
+                                target_text.trim()
+                            );
                             let _ = event_tx_for_task.send(ProgressEvent::new(
                                 "warning",
-                                &format!("Skipping symlink {} -> {}", outpath.display(), target_text.trim()),
+                                &format!(
+                                    "Skipping symlink {} -> {}",
+                                    outpath.display(),
+                                    target_text.trim()
+                                ),
                                 None,
                             ));
                             // Do not attempt to create symlink in environments where targets may be invalid
@@ -151,8 +169,15 @@ impl ExtractorService {
 
                         if let Some(parent) = outpath.parent() {
                             if let Err(e) = std::fs::create_dir_all(parent) {
-                                error!("Failed to create parent directory {}: {}", parent.display(), e);
-                                extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to create parent dir: {}", e)));
+                                error!(
+                                    "Failed to create parent directory {}: {}",
+                                    parent.display(),
+                                    e
+                                );
+                                extract_err = Some(std::io::Error::new(
+                                    std::io::ErrorKind::Other,
+                                    format!("Failed to create parent dir: {}", e),
+                                ));
                                 break;
                             }
                         }
@@ -162,13 +187,19 @@ impl ExtractorService {
                             Ok(mut outfile) => {
                                 if let Err(e) = std::io::copy(&mut entry, &mut outfile) {
                                     error!("Failed to write file {}: {}", outpath.display(), e);
-                                    extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to write file: {}", e)));
+                                    extract_err = Some(std::io::Error::new(
+                                        std::io::ErrorKind::Other,
+                                        format!("Failed to write file: {}", e),
+                                    ));
                                     break;
                                 }
-                                }
+                            }
                             Err(e) => {
                                 error!("Failed to create file {}: {}", outpath.display(), e);
-                                extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to create file: {}", e)));
+                                extract_err = Some(std::io::Error::new(
+                                    std::io::ErrorKind::Other,
+                                    format!("Failed to create file: {}", e),
+                                ));
                                 break;
                             }
                         }
@@ -178,13 +209,19 @@ impl ExtractorService {
                             #[cfg(unix)]
                             {
                                 use std::os::unix::fs::PermissionsExt;
-                                let _ = std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode));
+                                let _ = std::fs::set_permissions(
+                                    &outpath,
+                                    std::fs::Permissions::from_mode(mode),
+                                );
                             }
                         }
                     }
                     Err(e) => {
                         error!("Failed to read ZIP entry at index {}: {}", i, e);
-                        extract_err = Some(std::io::Error::new(std::io::ErrorKind::Other, format!("Failed to read zip entry: {}", e)));
+                        extract_err = Some(std::io::Error::new(
+                            std::io::ErrorKind::Other,
+                            format!("Failed to read zip entry: {}", e),
+                        ));
                         break;
                     }
                 }

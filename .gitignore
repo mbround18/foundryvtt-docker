@@ -2,6 +2,7 @@
 .env*
 tmp/
 *.log*
+.buildx-cache/
 node_modules
 dist/
 .yarn/*
