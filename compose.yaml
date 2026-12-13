@@ -14,8 +14,6 @@ services:
       platforms:
         - linux/amd64
       args:
-        RUST_VERSION: ${RUST_VERSION:-1.96}
-        NODE_VERSION: ${NODE_VERSION:-24}
         # Build provenance surfaced at GET /api/v1/info (see server/build.rs).
         # Blank locally is fine - build.rs falls back to `git rev-parse` when
         # these aren't set. Only meaningful when actually building in CI or
