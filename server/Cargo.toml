@@ -34,7 +34,7 @@ opentelemetry-otlp = { version = "0.13", features = ["grpc-tonic"] }
 tracing-opentelemetry = "0.20"
 
 # OpenAPI generation
-utoipa = "3.5"
+utoipa = "6.0"
 
 # Optional: HTTP health checks
 hyper = "0.14"
