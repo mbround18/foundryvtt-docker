@@ -112,17 +112,23 @@ impl ExtractorService {
                             Some(p) => target_dir_obj.join(p),
                             None => {
                                 // Unsafe path in ZIP; skip it
-                                warn!("Skipping unsafe path in ZIP entry: {}", entry.name());
+                                warn!(
+                                    "Skipping unsafe path in ZIP entry: {}",
+                                    String::from_utf8_lossy(entry.name_raw())
+                                );
                                 let _ = event_tx_for_task.send(ProgressEvent::new(
                                     "warning",
-                                    &format!("Skipping unsafe path in ZIP entry: {}", entry.name()),
+                                    &format!(
+                                        "Skipping unsafe path in ZIP entry: {}",
+                                        String::from_utf8_lossy(entry.name_raw())
+                                    ),
                                     None,
                                 ));
                                 continue;
                             }
                         };
 
-                        if entry.name().ends_with('/') {
+                        if entry.is_dir() {
                             if let Err(e) = std::fs::create_dir_all(&outpath) {
                                 error!("Failed to create directory {}: {}", outpath.display(), e);
                                 extract_err = Some(std::io::Error::new(
