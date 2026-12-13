@@ -37,4 +37,4 @@ tracing-opentelemetry = "0.20"
 utoipa = "3.5"
 
 # Optional: HTTP health checks
-hyper = "0.14"
+hyper = "1.0"
