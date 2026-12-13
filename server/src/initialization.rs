@@ -51,56 +51,55 @@ fn print_banner() -> Result<()> {
 }
 
 fn print_system_info() -> Result<()> {
-    // Collect system information in a more compact format
-    let hostname = run_command("hostname", &[])?.trim().to_string();
-    let kernel = run_command("uname", &["-r"])?.trim().to_string();
-    let os = run_command(
-        "sh",
-        &[
-            "-c",
-            "grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'",
-        ],
-    )?
-    .trim()
-    .to_string();
-    let cpu = run_command(
-        "sh",
-        &[
-            "-c",
-            "lscpu | grep 'Model name' | cut -d: -f2 | sed 's/^ *//'",
-        ],
-    )?
-    .trim()
-    .to_string();
-    let memory = run_command("sh", &["-c", "free -h | awk '/^Mem:/ {print $2}'"])?
-        .trim()
-        .to_string();
-    let disk = run_command("sh", &["-c", "df -h / | awk 'NR==2 {print $4}'"])?
-        .trim()
-        .to_string();
-    let node_version = run_command("node", &["--version"])?.trim().to_string();
-    let npm_version = run_command("npm", &["--version"])?.trim().to_string();
+    // Prefer reading kernel files and /etc rather than running external commands,
+    // because distroless images often don't include coreutils.
+    let hostname = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .or_else(|| env::var("APPLICATION_HOST").ok())
+        .unwrap_or_else(|| "unknown".to_string());
 
-    info!("System Information:");
-    info!("  - Hostname: {}", hostname);
-    info!("  - OS: {} (Kernel: {})", os, kernel);
-    info!(
-        "  - Resources: CPU: {}, Memory: {}, Free Disk: {}",
-        if cpu.is_empty() { "Unknown" } else { &cpu },
-        memory,
-        disk
-    );
-    info!("  - Node: v{}, NPM: v{}", node_version, npm_version);
+    let os = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|contents| {
+            for line in contents.lines() {
+                if let Some(rest) = line.strip_prefix("PRETTY_NAME=") {
+                    return Some(rest.trim().trim_matches('"').to_string());
+                }
+            }
+            None
+        })
+        .unwrap_or_else(|| "unknown".to_string());
 
-    debug!("Detailed System Information:");
-    debug!("  - Hostname: {}", hostname);
-    debug!("  - Kernel: {}", kernel);
-    debug!("  - OS: {}", os);
-    debug!("  - CPU: {}", if cpu.is_empty() { "Unknown" } else { &cpu });
-    debug!("  - Memory: {}", memory);
-    debug!("  - Disk Space: {}", disk);
-    debug!("  - Node Version: {}", node_version);
-    debug!("  - NPM Version: {}", npm_version);
+    info!("System: host='{}' os='{}'", hostname, os);
+
+    // Detailed diagnostics are logged at debug level. Use /proc or /sys where possible.
+    debug!("Collecting detailed system diagnostics (debug level)");
+
+    if let Ok(kernel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
+        debug!("Kernel: {}", kernel.trim());
+    }
+
+    if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+        // Look for 'model name' (Linux) or 'Processor' as fallbacks.
+        let model = cpuinfo
+            .lines()
+            .find_map(|l| {
+                if let Some(rest) = l.strip_prefix("model name\t: ") {
+                    Some(rest.trim().to_string())
+                } else if let Some(rest) = l.strip_prefix("Processor\t: ") {
+                    Some(rest.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        debug!("CPU: {}", model);
+    }
+
+    // Node/NPM versions are runtime binaries; avoid executing them in distroless.
+    debug!("Node Version: {}", "unknown");
+    debug!("NPM Version: {}", "unknown");
 
     Ok(())
 }
@@ -225,23 +224,43 @@ fn ensure_directories() -> Result<()> {
     }
 
     // Network configuration - simplified for INFO level
-    let user_info = run_command("id", &["-u"])?.trim().to_string();
+    // Try `id -u` first; if missing (distroless), fall back to parsing /proc/self/status or APPLICATION_HOST
+    let user_info = match run_command("id", &["-u"]) {
+        Ok(u) => u.trim().to_string(),
+        Err(_) => {
+            match std::fs::read_to_string("/proc/self/status") {
+                Ok(contents) => {
+                    let uid_line = contents
+                        .lines()
+                        .find(|l| l.starts_with("Uid:"))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .map(|s| s.to_string());
+                    uid_line.unwrap_or_else(|| "unknown".to_string())
+                }
+                Err(_) => env::var("UID").unwrap_or_else(|_| "unknown".to_string()),
+            }
+        }
+    };
     info!("Running as UID: {}", user_info);
 
-    // Network configuration at debug level
-    debug!("Network configuration:");
-    if Command::new("ip").arg("addr").arg("show").status().is_ok() {
-        let network_info = run_command("ip", &["addr", "show"])?;
-        // Just log that we have this info, full details in debug
-        debug!("{}", network_info);
-    }
+    // Network configuration: collect only when explicitly enabled to avoid noisy startup logs.
+    // Enable by setting VERBOSE_DIAGNOSTICS=1 in the environment.
+    let verbose_diags =
+        std::env::var("VERBOSE_DIAGNOSTICS").unwrap_or_else(|_| "0".to_string()) == "1";
+    if verbose_diags {
+        debug!("Network configuration (verbose):");
+        if Command::new("ip").arg("addr").arg("show").status().is_ok() {
+            let network_info = run_command("ip", &["addr", "show"])?;
+            debug!("{}", network_info);
+        }
 
-    if Command::new("netstat").arg("-tulpn").status().is_ok() {
-        let ports_info = run_command("netstat", &["-tulpn"])?;
-        debug!("{}", ports_info);
-    } else if Command::new("ss").arg("-tulpn").status().is_ok() {
-        let ports_info = run_command("ss", &["-tulpn"])?;
-        debug!("{}", ports_info);
+        if Command::new("netstat").arg("-tulpn").status().is_ok() {
+            let ports_info = run_command("netstat", &["-tulpn"])?;
+            debug!("{}", ports_info);
+        } else if Command::new("ss").arg("-tulpn").status().is_ok() {
+            let ports_info = run_command("ss", &["-tulpn"])?;
+            debug!("{}", ports_info);
+        }
     }
 
     Ok(())

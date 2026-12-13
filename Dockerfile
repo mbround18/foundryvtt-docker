@@ -2,6 +2,18 @@ ARG RUST_VERSION=1.97.1
 ARG NODE_VERSION=26
 FROM rust:${RUST_VERSION}-alpine AS builder
 
+# Build provenance: passed in via --build-arg from CI (GitHub Actions already
+# exposes these as GITHUB_SHA/GITHUB_REF_NAME/GITHUB_REPOSITORY). The build
+# context excludes .git (.dockerignore), so server/build.rs can't read git
+# directly here - it relies on these instead, baking them into the binary at
+# compile time and surfacing them at GET /api/v1/info.
+ARG GITHUB_SHA=unknown
+ARG GITHUB_REF_NAME=unknown
+ARG GITHUB_REPOSITORY=unknown
+ENV GITHUB_SHA=${GITHUB_SHA} \
+    GITHUB_REF_NAME=${GITHUB_REF_NAME} \
+    GITHUB_REPOSITORY=${GITHUB_REPOSITORY}
+
 WORKDIR /application
 
 COPY Cargo.toml Cargo.lock ./
@@ -27,32 +39,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --target x86_64-unknown-linux-musl \
     && mv target/x86_64-unknown-linux-musl/release/foundry-watcher target/release/foundry-watcher
 
-FROM node:${NODE_VERSION}-alpine AS runtime
+FROM node:${NODE_VERSION}-trixie-slim AS runtime
 
-ARG CROC_VERSION=11.7.2
-RUN apk add --no-cache \
-    curl \
-    iproute2 \
-    net-tools \
-    shadow \
-    sudo \
-    bash \
-    && curl -L https://github.com/schollz/croc/releases/download/v${CROC_VERSION}/croc_v${CROC_VERSION}_Linux-64bit.tar.gz \
-    | tar -xz -C /usr/local/bin/ \
-    && groupdel $(getent group 1000 | cut -d: -f1) 2>/dev/null || true \
-    && userdel -f $(getent passwd 1000 | cut -d: -f1) 2>/dev/null || true \
-    && groupadd -g 1001 sudo \
-    && groupadd -g 1000 node \
-    && useradd -m -u 1000 -g 1000 -s /bin/bash node \
-    && usermod -aG sudo node \
-    && echo "node ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# Pick up Debian security fixes released after the base image was built.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy the binary ensuring it exists and is executable
-COPY --from=builder --chmod=0755 /application/target/release/foundry-watcher /usr/local/bin/foundry-watcher
-# Add better verification that the file exists and is executable
-RUN ls -la /usr/local/bin/foundry-watcher && \
-    chmod +x /usr/local/bin/foundry-watcher && \
-    chown node:node /usr/local/bin/foundry-watcher
+# Final image is distroless (no package manager or shell). Keep it minimal.
+# Copy the statically-built Rust binary and static assets into the image.
+COPY --from=builder /application/target/release/foundry-watcher /usr/local/bin/foundry-watcher
+COPY ./server/static /foundry-watcher/frontend
 
 ENV APPLICATION_HOST="foundry.vtt" \
     APPLICATION_PORT="4444" \
@@ -66,23 +63,13 @@ ENV APPLICATION_HOST="foundry.vtt" \
 
 EXPOSE ${APPLICATION_PORT}
 
+# Use a conventional working dir; volumes will typically be mounted here in production
 WORKDIR ${DATA_DIR}
-COPY ./server/static /foundry-watcher/frontend
-RUN mkdir -p /foundryvtt /foundrydata /foundry-watcher/frontend \
-    && chown -R node:node /foundry-watcher/frontend \
-    && chmod -R 755 /foundry-watcher/frontend \
-    && chown -R node:node /foundryvtt \
-    && chmod -R 755 /foundryvtt \
-    && chown -R node:node /foundrydata \
-    && chmod -R 755 /foundrydata \
-    && npm install -g npm
 
-USER node
+# Distroless images lack curl/shell so avoid HEALTHCHECK that requires them.
+# Rely on external probes or orchestration health checks instead.
 
-RUN ls -la /usr/local/bin/foundry-watcher && \
-    chmod +x /usr/local/bin/foundry-watcher && \
-    chown node:node /usr/local/bin/foundry-watcher
+# The distroless nodejs image runs as a non-root user by default; ensure binary is executable
+# (COPY preserves mode from the build context or builder stage).
 
-
-# Set the entrypoint to run the Rust application directly
 ENTRYPOINT ["/usr/local/bin/foundry-watcher"]

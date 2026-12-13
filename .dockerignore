@@ -1,20 +1,58 @@
+.buildx-*
+.github
+.git
+docs
+.graphify*
+target
+tmp
+
+
 # Repo Specific
 dist/backend
 assets/
 client/
 docs/
+dist/
+build/
 
 # IDEs
 .idea
 .vscode/
 
-
-# Other
-tmp/
-.env
-.github/
-*.log*
-
+# Node / JS
 node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Rust / build
 target/
+
+# Environment / secrets
+.env
+.env*
+.env.local
+.envrc
+*.pem
+*.key
+*.crt
+*.cert
+
+# Logs & OS
+*.log
+*.log*
+.DS_Store
+
+# Misc
+.cache/
+.pytest_cache/
+.vagrant/
+
+# Git / GitHub
+.git/
+.github/
+
+# Docker / Compose overrides
+Dockerfile.*
+docker-compose*.yml
+
 
