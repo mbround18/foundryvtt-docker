@@ -22,11 +22,11 @@ jobs:
     outputs:
       version: ${{ steps.resolve.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: mbround18/paws/actions/paws-up@main
+      - uses: mbround18/paws/actions/paws-up@4ae194a691617208ffcc8c1398d27c0db6e74566 # main
 
       - name: Resolve release version
         id: resolve
@@ -51,11 +51,11 @@ jobs:
       pull-requests: write
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: mbround18/paws/actions/paws-up@main
+      - uses: mbround18/paws/actions/paws-up@4ae194a691617208ffcc8c1398d27c0db6e74566 # main
 
       - name: paws docker
         env:
@@ -74,11 +74,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: mbround18/paws/actions/paws-up@main
+      - uses: mbround18/paws/actions/paws-up@4ae194a691617208ffcc8c1398d27c0db6e74566 # main
 
       - name: Compute and push next tag + release
         env:
