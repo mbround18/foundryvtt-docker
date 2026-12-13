@@ -1,5 +1,5 @@
 {
-  "extends": ["config:base"],
+  "extends": ["github>mbround18/.github", "config:base"],
   "labels": ["dependencies", "automerge"],
   "rebaseWhen": "conflicted",
   "prConcurrentLimit": 3,
