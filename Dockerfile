@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM node:${NODE_VERSION}-alpine AS runtime
 
-ARG CROC_VERSION=10.2.2
+ARG CROC_VERSION=10.7.0
 RUN apk add --no-cache \
     curl \
     iproute2 \
