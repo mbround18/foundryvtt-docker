@@ -53,7 +53,7 @@ COPY ./server/static /foundry-watcher/frontend
 
 ENV APPLICATION_HOST="foundry.vtt" \
     APPLICATION_PORT="4444" \
-    SSL_PROXY="true" \
+    SSL_PROXY="false" \
     APPLICATION_DIR="/foundryvtt" \
     DATA_DIR="/foundrydata" \
     STATIC_FILES_DIR="/foundry-watcher/frontend" \

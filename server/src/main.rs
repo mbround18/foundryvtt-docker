@@ -2,6 +2,7 @@ mod config;
 mod downloader;
 mod events;
 mod extractor;
+mod foundry_options;
 mod handlers;
 mod initialization;
 mod launch;

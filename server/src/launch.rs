@@ -53,6 +53,9 @@ pub async fn launch_foundry(args: &[&str], mut shutdown_rx: watch::Receiver<bool
         // directly" boot skips extraction entirely, so main.js referencing the
         // shim doesn't guarantee the shim file itself is actually there.
         utils::ensure_instrumentation_shim(&script_path).await;
+        crate::foundry_options::ensure_proxy_options(std::path::Path::new(
+            utils::paths::DATA_DIR.as_str(),
+        ));
 
         let script_path_owned = script_path.to_string_lossy().to_string();
 
