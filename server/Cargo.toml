@@ -29,9 +29,9 @@ actix-multipart = "0"
 # Observability
 prometheus = "0.14"
 # OpenTelemetry / OTLP - align versions to avoid API mismatches
-opentelemetry = "0.20"
-opentelemetry-otlp = { version = "0.13", features = ["grpc-tonic"] }
-tracing-opentelemetry = "0.20"
+opentelemetry = "0.33"
+opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic"] }
+tracing-opentelemetry = "0.34"
 
 # OpenAPI generation
 utoipa = "6.0"
