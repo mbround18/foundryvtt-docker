@@ -28,7 +28,7 @@ A streamlined Docker container for Foundry Virtual Tabletop with an Actix-powere
 ```sh
 docker run --rm -it \
   -p 4444:4444 \
-  -e HOSTNAME="127.0.0.1" \
+  -e APPLICATION_HOST="127.0.0.1" \
   -e SSL_PROXY="false" \
   -v ${PWD}/foundry/data:/foundrydata \
   -v ${PWD}/foundry/app:/foundryvtt \
@@ -47,7 +47,7 @@ services:
     ports:
       - "4444:4444"
     environment:
-      - HOSTNAME=127.0.0.1
+      - APPLICATION_HOST=127.0.0.1
       - SSL_PROXY=false
     volumes:
       - ./foundry/data:/foundrydata
@@ -73,13 +73,20 @@ docker-compose up -d
 
 ## Environment Variables
 
-| Variable              | Description                             | Default   |
-| --------------------- | --------------------------------------- | --------- |
-| `HOSTNAME`            | The hostname for the server             | `0.0.0.0` |
-| `SSL_PROXY`           | Whether SSL is being handled by a proxy | `false`   |
-| `APPLICATION_PORT`    | The port the application runs on        | `4444`    |
-| `ADMIN_KEY`           | Admin password for Foundry              | _(empty)_ |
-| `MINIFY_STATIC_FILES` | Whether to minify static files          | `true`    |
+| Variable              | Description                                             | Default       |
+| --------------------- | ------------------------------------------------------- | ------------- |
+| `APPLICATION_HOST`    | The public hostname players use                         | `foundry.vtt` |
+| `SSL_PROXY`           | Set to `true` behind an HTTPS reverse proxy (see below) | `false`       |
+| `PROXY_PORT`          | The public HTTPS port of that proxy                     | `443`         |
+| `APPLICATION_PORT`    | The port the application runs on                        | `4444`        |
+| `ADMIN_KEY`           | Admin password for Foundry                              | _(empty)_     |
+| `MINIFY_STATIC_FILES` | Whether to minify static files                          | `true`        |
+
+### Behind an HTTPS reverse proxy
+
+Set `SSL_PROXY=true` and `APPLICATION_HOST` to the hostname players open. Foundry 14.371 and later refuse browser connections that don't match these settings, which leaves the page loading without ever connecting.
+
+Before each launch the container turns on `proxySSL` in `Config/options.json` and fills in `hostname` and `proxyPort` if they are empty. It never replaces a hostname or port that is already there, so change those in Foundry's own configuration.
 
 ## Volumes
 
